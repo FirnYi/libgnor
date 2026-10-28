@@ -56,7 +56,7 @@ cd spdk
 make -j"$(nproc)"
 ```
 
-结果为 `spdk/build/bin/nvmf_tgt`（相对主仓库）。CI 对四个组合独立构建。
+结果为 `spdk/build/bin/nvmf_tgt`（相对主仓库）。需要验证其他补丁组合时，在独立干净检出中手动构建。
 不要把仅补丁应用通过写成 target 编译或 GPU 实机测试通过。
 
 ## 使用 Malloc bdev 验证
@@ -111,7 +111,11 @@ python3 -m unittest discover -s tests -p 'test_prepare_spdk.py' -v
 
 测试使用本地临时 Git 仓库、实际基线的 RDMA 源码和真实补丁，覆盖四组合、幂等性、
 追加选项、拒绝隐式移除、错误 HEAD、额外/暂存/未跟踪修改、部分补丁和嵌套依赖保护。
-不会重置工作区的 SPDK。`.github/workflows/spdk-target.yml` 增加四组合的 target 构建和上游 RDMA 单元测试。
+不会重置工作区的 SPDK。仓库不再配置 GitHub Actions 工作流；构建完成后，可手动运行上游 RDMA 单元测试：
+
+```sh
+./spdk/test/unit/lib/nvmf/rdma.c/rdma_ut
+```
 
 硬件验证记录至少包括：
 
@@ -146,4 +150,4 @@ SPDK 或盲目重置子模块掩盖问题。
 
 13 项准备脚本集成测试通过，包含四种组合的重复运行。Bash 语法、ShellCheck、Python
 语法和 workflow YAML 解析通过。上游 RDMA 单元测试未覆盖所有新增诊断行为；表中
-结果不替代上述硬件验证清单。GitHub Actions 工作流已添加，尚未在远端运行。
+结果不替代上述硬件验证清单。原 GitHub Actions 工作流现已移除，后续验证需手动执行。
