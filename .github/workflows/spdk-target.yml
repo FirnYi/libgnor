@@ -1,0 +1,78 @@
+name: SPDK target
+
+on:
+  push:
+    paths:
+      - '.gitmodules'
+      - 'spdk'
+      - 'patches/spdk/**'
+      - 'scripts/prepare-spdk.sh'
+      - 'scripts/prepare_spdk.py'
+      - 'tests/test_prepare_spdk.py'
+      - '.github/workflows/spdk-target.yml'
+  pull_request:
+    paths:
+      - '.gitmodules'
+      - 'spdk'
+      - 'patches/spdk/**'
+      - 'scripts/prepare-spdk.sh'
+      - 'scripts/prepare_spdk.py'
+      - 'tests/test_prepare_spdk.py'
+      - '.github/workflows/spdk-target.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preparation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Initialize upstream source only
+        run: git submodule update --init spdk
+      - name: Test patch combinations and preservation of local changes
+        run: python3 -m unittest discover -s tests -p 'test_prepare_spdk.py' -v
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            options: ''
+          - name: opcode
+            options: '--with-rdma-error-opcode'
+          - name: stats
+            options: '--with-rdma-qpair-stats'
+          - name: all
+            options: '--with-rdma-error-opcode --with-rdma-qpair-stats'
+    name: Build (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare and verify selected patches
+        env:
+          PATCH_OPTIONS: ${{ matrix.options }}
+        shell: bash
+        run: |
+          read -r -a options <<< "$PATCH_OPTIONS"
+          ./scripts/prepare-spdk.sh "${options[@]}"
+          ./scripts/prepare-spdk.sh "${options[@]}"
+          ./scripts/prepare-spdk.sh "${options[@]}" --check
+      - name: Install upstream build dependencies
+        run: sudo ./spdk/scripts/pkgdep.sh --rdma
+      - name: Build RDMA target
+        working-directory: spdk
+        run: |
+          ./configure --with-rdma --disable-tests --disable-examples
+          make -j"$(nproc)"
+          test -x build/bin/nvmf_tgt
+      - name: Run upstream RDMA unit tests
+        working-directory: spdk
+        run: ./test/unit/lib/nvmf/rdma.c/rdma_ut

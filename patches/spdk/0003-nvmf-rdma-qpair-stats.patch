@@ -1,0 +1,276 @@
+Subject: [PATCH] nvmf/rdma: add optional IO qpair throughput and stage timings
+
+Base: 559f03a9ad9526542fb20e67e96d135aa601c4ea
+Source-fork: 763189f5b048d4d28c467d7436ee4a86abbd15ec
+Extracted from 26eaba084. Label binary bandwidth as MiB/s, exclude
+admin queues from stage samples, and timestamp SEND completion handling
+instead of the beginning of the CQ polling batch.
+SPDX-License-Identifier: BSD-3-Clause
+
+diff --git a/lib/nvmf/rdma.c b/lib/nvmf/rdma.c
+--- a/lib/nvmf/rdma.c
++++ b/lib/nvmf/rdma.c
+@@ -254,6 +254,9 @@
+ 	/* Used to split Write IO with multi SGL payload */
+ 	uint16_t				num_remaining_data_wr;
+ 	uint64_t				receive_tsc;
++	uint64_t				exec_start_tsc;
++	uint64_t				exec_done_tsc;
++	uint64_t				send_done_tsc;
+ 	struct spdk_nvmf_rdma_request		*fused_pair;
+ 	STAILQ_ENTRY(spdk_nvmf_rdma_request)	state_link;
+ 	struct ibv_send_wr			*remaining_tranfer_in_wrs;
+@@ -388,6 +391,23 @@
+ 
+ 	/* Indicate that nvmf_rdma_close_qpair is called */
+ 	bool					to_close;
++
++	/* Per-qpair IO statistics for per-second logging (IO qpairs only) */
++	uint64_t				io_count;
++	uint64_t				io_bytes;
++	uint64_t				error_ios;
++	uint64_t				stage_recv_to_exec_tsc;
++	uint64_t				stage_exec_to_complete_tsc;
++	uint64_t				stage_complete_to_sendwc_tsc;
++	uint64_t				stage_samples;
++	uint64_t				last_stat_tsc;
++	uint64_t				last_stat_io_count;
++	uint64_t				last_stat_io_bytes;
++	uint64_t				last_stat_error_ios;
++	uint64_t				last_stage_recv_to_exec_tsc;
++	uint64_t				last_stage_exec_to_complete_tsc;
++	uint64_t				last_stage_complete_to_sendwc_tsc;
++	uint64_t				last_stage_samples;
+ };
+ 
+ struct spdk_nvmf_rdma_poller_stat {
+@@ -396,6 +416,10 @@
+ 	uint64_t				idle_polls;
+ 	uint64_t				requests;
+ 	uint64_t				request_latency;
++	uint64_t				req_stage_recv_to_exec;
++	uint64_t				req_stage_exec_to_complete;
++	uint64_t				req_stage_complete_to_sendwc;
++	uint64_t				req_stage_samples;
+ 	uint64_t				pending_free_request;
+ 	uint64_t				pending_rdma_read;
+ 	uint64_t				pending_rdma_write;
+@@ -2333,16 +2357,19 @@
+ 				assert(rdma_req->fused_pair != NULL);
+ 				assert(rdma_req->fused_pair->fused_pair != NULL);
+ 				rdma_req->fused_pair->state = RDMA_REQUEST_STATE_EXECUTING;
++				rdma_req->fused_pair->exec_start_tsc = spdk_get_ticks();
+ 				spdk_nvmf_request_exec(&rdma_req->fused_pair->req);
+ 				rdma_req->fused_pair->fused_pair = NULL;
+ 				rdma_req->fused_pair = NULL;
+ 			}
+ 			rdma_req->state = RDMA_REQUEST_STATE_EXECUTING;
++			rdma_req->exec_start_tsc = spdk_get_ticks();
+ 			spdk_nvmf_request_exec(&rdma_req->req);
+ 			if (rdma_req->req.cmd->nvme_cmd.fuse == SPDK_NVME_CMD_FUSE_FIRST) {
+ 				assert(rdma_req->fused_pair != NULL);
+ 				assert(rdma_req->fused_pair->fused_pair != NULL);
+ 				rdma_req->fused_pair->state = RDMA_REQUEST_STATE_EXECUTING;
++				rdma_req->fused_pair->exec_start_tsc = spdk_get_ticks();
+ 				spdk_nvmf_request_exec(&rdma_req->fused_pair->req);
+ 				rdma_req->fused_pair->fused_pair = NULL;
+ 				rdma_req->fused_pair = NULL;
+@@ -2473,6 +2500,22 @@
+ 			spdk_trace_record(TRACE_RDMA_REQUEST_STATE_COMPLETED, 0, 0,
+ 					  (uintptr_t)rdma_req, (uintptr_t)rqpair, rqpair->qpair.queue_depth);
+ 
++			if (!nvmf_qpair_is_admin_queue(&rqpair->qpair) &&
++			    rdma_req->exec_start_tsc > rdma_req->receive_tsc &&
++			    rdma_req->exec_done_tsc >= rdma_req->exec_start_tsc &&
++			    rdma_req->send_done_tsc >= rdma_req->exec_done_tsc) {
++				rqpair->stage_recv_to_exec_tsc += rdma_req->exec_start_tsc - rdma_req->receive_tsc;
++				rqpair->stage_exec_to_complete_tsc += rdma_req->exec_done_tsc - rdma_req->exec_start_tsc;
++				rqpair->stage_complete_to_sendwc_tsc += rdma_req->send_done_tsc - rdma_req->exec_done_tsc;
++				rqpair->stage_samples++;
++				rqpair->poller->stat.req_stage_recv_to_exec +=
++					rdma_req->exec_start_tsc - rdma_req->receive_tsc;
++				rqpair->poller->stat.req_stage_exec_to_complete +=
++					rdma_req->exec_done_tsc - rdma_req->exec_start_tsc;
++				rqpair->poller->stat.req_stage_complete_to_sendwc +=
++					rdma_req->send_done_tsc - rdma_req->exec_done_tsc;
++				rqpair->poller->stat.req_stage_samples++;
++			}
+ 			rqpair->poller->stat.request_latency += spdk_get_ticks() - rdma_req->receive_tsc;
+ 			_nvmf_rdma_request_free(rdma_req, rtransport);
+ 			break;
+@@ -3426,6 +3469,9 @@
+ 		}
+ 
+ 		rdma_req->receive_tsc = rdma_req->recv->receive_tsc;
++		rdma_req->exec_start_tsc = 0;
++		rdma_req->exec_done_tsc = 0;
++		rdma_req->send_done_tsc = 0;
+ 		rdma_req->state = RDMA_REQUEST_STATE_NEW;
+ 		if (nvmf_rdma_request_process(rtransport, rdma_req) == false) {
+ 			break;
+@@ -4441,9 +4487,11 @@
+ 
+ 	if (spdk_unlikely(rqpair->ibv_in_error_state)) {
+ 		/* The connection is dead. Move the request directly to the completed state. */
++		rdma_req->exec_done_tsc = spdk_get_ticks();
+ 		rdma_req->state = RDMA_REQUEST_STATE_COMPLETED;
+ 	} else {
+ 		/* The connection is alive, so process the request as normal */
++		rdma_req->exec_done_tsc = spdk_get_ticks();
+ 		rdma_req->state = RDMA_REQUEST_STATE_EXECUTED;
+ 	}
+ 
+@@ -4712,11 +4760,23 @@
+ 		case RDMA_WR_TYPE_SEND:
+ 			rdma_req = SPDK_CONTAINEROF(rdma_wr, struct spdk_nvmf_rdma_request, rsp_wr);
+ 			rqpair = SPDK_CONTAINEROF(rdma_req->req.qpair, struct spdk_nvmf_rdma_qpair, qpair);
++			rdma_req->send_done_tsc = spdk_get_ticks();
+ 
+ 			if (spdk_likely(!wc[i].status)) {
++				struct spdk_nvme_cpl *rsp = &rdma_req->req.rsp->nvme_cpl;
++
+ 				count++;
+ 				assert(wc[i].opcode == IBV_WC_SEND);
+ 				assert(nvmf_rdma_req_is_completing(rdma_req));
++
++				/* Per-qpair IO stats (for IO qpairs only) */
++				if (!nvmf_qpair_is_admin_queue(&rqpair->qpair)) {
++					rqpair->io_count++;
++					rqpair->io_bytes += rdma_req->req.length;
++					if (rsp->status.sct || rsp->status.sc) {
++						rqpair->error_ios++;
++					}
++				}
+ 			}
+ 
+ 			rdma_req->state = RDMA_REQUEST_STATE_COMPLETED;
+@@ -4821,6 +4881,11 @@
+ 
+ 			error = true;
+ 
++			/* Count RDMA-level errors as error IOs (IO qpairs only) */
++			if (!nvmf_qpair_is_admin_queue(&rqpair->qpair)) {
++				rqpair->error_ios++;
++			}
++
+ 			if (spdk_nvmf_qpair_is_active(&rqpair->qpair)) {
+ 				/* Disconnect the connection. */
+ 				spdk_nvmf_qpair_disconnect(&rqpair->qpair);
+@@ -4851,6 +4916,71 @@
+ 	/* submit outstanding work requests. */
+ 	_poller_submit_recvs(rtransport, rpoller);
+ 	_poller_submit_sends(rtransport, rpoller);
++
++	/* Per-second IO statistics logging (per IO qpair, admin qpairs excluded) */
++	{
++		uint64_t hz = spdk_get_ticks_hz();
++
++		RB_FOREACH(rqpair, qpairs_tree, &rpoller->qpairs) {
++			if (nvmf_qpair_is_admin_queue(&rqpair->qpair)) {
++				continue;
++			}
++			if (rqpair->io_count == 0) {
++				continue;
++			}
++			if (rqpair->last_stat_tsc == 0) {
++				rqpair->last_stat_tsc = poll_tsc;
++				rqpair->last_stat_io_count = rqpair->io_count;
++				rqpair->last_stat_io_bytes = rqpair->io_bytes;
++				rqpair->last_stat_error_ios = rqpair->error_ios;
++				rqpair->last_stage_recv_to_exec_tsc = rqpair->stage_recv_to_exec_tsc;
++				rqpair->last_stage_exec_to_complete_tsc = rqpair->stage_exec_to_complete_tsc;
++				rqpair->last_stage_complete_to_sendwc_tsc = rqpair->stage_complete_to_sendwc_tsc;
++				rqpair->last_stage_samples = rqpair->stage_samples;
++				continue;
++			}
++			if (poll_tsc - rqpair->last_stat_tsc >= hz) {
++				uint64_t tsc_delta = poll_tsc - rqpair->last_stat_tsc;
++				double seconds = (double)tsc_delta / (double)hz;
++				uint64_t io_delta = rqpair->io_count - rqpair->last_stat_io_count;
++				uint64_t bytes_delta = rqpair->io_bytes - rqpair->last_stat_io_bytes;
++				uint64_t stage_samples_delta = rqpair->stage_samples - rqpair->last_stage_samples;
++				uint64_t stage_recv_to_exec_delta = rqpair->stage_recv_to_exec_tsc - rqpair->last_stage_recv_to_exec_tsc;
++				uint64_t stage_exec_to_complete_delta = rqpair->stage_exec_to_complete_tsc - rqpair->last_stage_exec_to_complete_tsc;
++				uint64_t stage_complete_to_sendwc_delta = rqpair->stage_complete_to_sendwc_tsc - rqpair->last_stage_complete_to_sendwc_tsc;
++				double iops = seconds > 0.0 ? (double)io_delta / seconds : 0.0;
++				double bw_MiBps = seconds > 0.0 ? (double)bytes_delta / (seconds * 1024.0 * 1024.0) : 0.0;
++				double recv_to_exec_us = 0.0;
++				double exec_to_complete_us = 0.0;
++				double complete_to_sendwc_us = 0.0;
++
++				if (stage_samples_delta > 0) {
++					recv_to_exec_us = ((double)stage_recv_to_exec_delta / (double)stage_samples_delta) *
++							 (1000000.0 / (double)hz);
++					exec_to_complete_us = ((double)stage_exec_to_complete_delta / (double)stage_samples_delta) *
++							      (1000000.0 / (double)hz);
++					complete_to_sendwc_us = ((double)stage_complete_to_sendwc_delta / (double)stage_samples_delta) *
++								(1000000.0 / (double)hz);
++				}
++
++				SPDK_NOTICELOG("NVMe-oF RDMA qpair qid=%u qp_num=%u IO stats: IOPS=%.2f, BW=%.2f MiB/s, cum_err_io=%" PRIu64
++					       ", qd=%u cur_send=%u cur_recv=%u cur_read=%u"
++					       ", stage_us(recv->exec=%.3f, exec->complete=%.3f, complete->sendwc=%.3f), stage_samples=%" PRIu64 "\n",
++					       rqpair->qpair.qid, rqpair->qp_num, iops, bw_MiBps, rqpair->error_ios,
++					       rqpair->qd, rqpair->current_send_depth, rqpair->current_recv_depth, rqpair->current_read_depth,
++					       recv_to_exec_us, exec_to_complete_us, complete_to_sendwc_us, stage_samples_delta);
++
++				rqpair->last_stat_tsc = poll_tsc;
++				rqpair->last_stat_io_count = rqpair->io_count;
++				rqpair->last_stat_io_bytes = rqpair->io_bytes;
++				rqpair->last_stat_error_ios = rqpair->error_ios;
++				rqpair->last_stage_recv_to_exec_tsc = rqpair->stage_recv_to_exec_tsc;
++				rqpair->last_stage_exec_to_complete_tsc = rqpair->stage_exec_to_complete_tsc;
++				rqpair->last_stage_complete_to_sendwc_tsc = rqpair->stage_complete_to_sendwc_tsc;
++				rqpair->last_stage_samples = rqpair->stage_samples;
++			}
++		}
++	}
+ 
+ 	return count;
+ }
+@@ -5166,10 +5296,15 @@
+ {
+ 	struct spdk_nvmf_rdma_poll_group *rgroup;
+ 	struct spdk_nvmf_rdma_poller *rpoller;
++	double tick_to_us;
++	double avg_recv_to_exec_us;
++	double avg_exec_to_complete_us;
++	double avg_complete_to_sendwc_us;
+ 
+ 	assert(w != NULL);
+ 
+ 	rgroup = SPDK_CONTAINEROF(group, struct spdk_nvmf_rdma_poll_group, group);
++	tick_to_us = 1000000.0 / (double)spdk_get_ticks_hz();
+ 
+ 	spdk_json_write_named_uint64(w, "pending_data_buffer", rgroup->stat.pending_data_buffer);
+ 
+@@ -5189,6 +5324,29 @@
+ 					     rpoller->stat.requests);
+ 		spdk_json_write_named_uint64(w, "request_latency",
+ 					     rpoller->stat.request_latency);
++		spdk_json_write_named_uint64(w, "req_stage_recv_to_exec",
++					     rpoller->stat.req_stage_recv_to_exec);
++		spdk_json_write_named_uint64(w, "req_stage_exec_to_complete",
++					     rpoller->stat.req_stage_exec_to_complete);
++		spdk_json_write_named_uint64(w, "req_stage_complete_to_sendwc",
++					     rpoller->stat.req_stage_complete_to_sendwc);
++		spdk_json_write_named_uint64(w, "req_stage_samples",
++					     rpoller->stat.req_stage_samples);
++		if (rpoller->stat.req_stage_samples > 0) {
++			avg_recv_to_exec_us = ((double)rpoller->stat.req_stage_recv_to_exec /
++					       (double)rpoller->stat.req_stage_samples) * tick_to_us;
++			avg_exec_to_complete_us = ((double)rpoller->stat.req_stage_exec_to_complete /
++						   (double)rpoller->stat.req_stage_samples) * tick_to_us;
++			avg_complete_to_sendwc_us = ((double)rpoller->stat.req_stage_complete_to_sendwc /
++						     (double)rpoller->stat.req_stage_samples) * tick_to_us;
++		} else {
++			avg_recv_to_exec_us = 0.0;
++			avg_exec_to_complete_us = 0.0;
++			avg_complete_to_sendwc_us = 0.0;
++		}
++		spdk_json_write_named_double(w, "req_stage_avg_recv_to_exec_us", avg_recv_to_exec_us);
++		spdk_json_write_named_double(w, "req_stage_avg_exec_to_complete_us", avg_exec_to_complete_us);
++		spdk_json_write_named_double(w, "req_stage_avg_complete_to_sendwc_us", avg_complete_to_sendwc_us);
+ 		spdk_json_write_named_uint64(w, "pending_free_request",
+ 					     rpoller->stat.pending_free_request);
+ 		spdk_json_write_named_uint64(w, "pending_rdma_read",

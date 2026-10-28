@@ -1,0 +1,170 @@
+初始化
+
+**1) Target 启动监听（准备阶段）**
+- **Target 做什么**
+  - RDMA transport 进入 listen，等待 `CONNECT_REQUEST`（监听侧逻辑在 [rdma.c](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c) 一系列 CM event 处理路径里，`CONNECT_REQUEST` 入口是 [nvmf_rdma_connect](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1274-L1392)）。
+- **Host 做什么**
+  - 此时还没发起连接。
+
+---
+
+**2) Admin qpair：RDMA CM 建链（out-of-band）**
+- **Host 做什么**
+  - 在 controller 初始化状态机里先“连接 adminq”（见 [nvme_ctrlr_process_init](file:///home/yi/dputest/opafa/lib/nvme/nvme_ctrlr.c#L3965-L4054) 的 `NVME_CTRLR_STATE_CONNECT_ADMINQ/WAIT_FOR_CONNECT_ADMINQ`）。
+  - 发起 `rdma_connect()`，并携带 **RDMA private data**：`qid/hrqsize/hsqsize/cntlid`（见 [nvme_rdma_connect](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1163-L1210)）。
+- **Target 做什么**
+  - 收到 `RDMA_CM_EVENT_CONNECT_REQUEST`，校验并解析 initiator private data，计算协商后的 `max_queue_depth/max_read_depth`，创建 `rqpair`，并把 `private_data->qid` 暂存到 `rqpair->qpair.qid` 用于区分 admin/IO（见 [nvmf_rdma_connect](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1274-L1392)）。
+  - qpair 真正加入 poll group 后再 `accept`，回给 host **accept private data**（含 `crqsize`），见 [nvmf_rdma_event_accept](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1222-L1260)。
+- **队列/通信对应**
+  - 这一段是 **RDMA CM 消息**（private data 交换），不承载 NVMe 命令。
+  - 建链成功后，host 才开始准备“承载 capsule 的 RDMA WR 队列资源”。
+
+---
+
+**3) Admin qpair：建链完成后的资源准备（RDMA QP 层）**
+- **Host 做什么**
+  - 在 `ESTABLISHED` 后创建 MR map、分配请求对象、并 **预先 post 一批 RDMA RECV** 用于接收 target 发回的 completion capsule；最后把 qpair 状态推进到“准备发送 fabrics CONNECT”（见 [nvme_rdma_connect_established](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1107-L1159)）。
+- **Target 做什么**
+  - 对应地也会准备接收 capsule 的 RECV 资源（实现细节在 RDMA poller/qpair 资源初始化路径中）。
+- **队列/通信对应**
+  - **RDMA RECV WR 队列**：用于接收对端发来的 *capsule completion/cmd*（小消息）。
+  - 大数据不走 SEND/RECV，而走 RDMA READ/WRITE（后面第 7 步说明）。
+
+---
+
+**4) Admin qpair：NVMe-oF CONNECT（in-band，第一个 NVMe capsule）**
+- **Host 做什么**
+  - 在 admin qpair 上提交 `SPDK_NVME_OPC_FABRIC + CONNECT`，`cmd.qid = qpair->id`（admin 为 0），并在 connect data 里带 `hostnqn/subnqn/hostid`；**admin connect 时 `cntlid=0xFFFF`** 请求动态分配（见 [nvme_fabric_qpair_connect_async](file:///home/yi/dputest/opafa/lib/nvme/nvme_fabric.c#L503-L580)）。
+  - 等待 completion，拿到 target 返回的 CNTLID（见 [nvme_fabric_qpair_connect_poll](file:///home/yi/dputest/opafa/lib/nvme/nvme_fabric.c#L584-L637)）。
+- **Target 做什么**
+  - 在 qpair 还没建立 ctrlr 之前，只允许收到的第一个 fabrics 命令是 CONNECT（见 [nvmf_ctrlr_process_fabrics_cmd](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c#L3954-L4002)）。
+  - 处理 CONNECT：若 `qid==0` 创建 controller 会话并把 admin qpair 绑定到该 ctrlr，然后在 completion 里回 CNTLID（connect 细分逻辑在 [ctrlr.c](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c) 的 connect 路径中，入口同上）。
+- **队列/通信对应**
+  - 这条 CONNECT 本质是 **一个 capsule cmd + capsule cpl**：通过 **RDMA SEND/RECV** 来回各一次。
+
+---
+
+**5) Controller 初始化（全部在 admin qpair 上跑）**
+- **Host 做什么（按状态机顺序）**
+  - `READ_VS` / `READ_CAP` / `CHECK_EN` / disable/enable / `IDENTIFY` / `GET/SET_FEATURES` / `SET_NUM_QUEUES` / 枚举 namespace… 都在 [nvme_ctrlr_process_init](file:///home/yi/dputest/opafa/lib/nvme/nvme_ctrlr.c#L4056-L4206) 这条 FSM 里推进。
+  - **在 Fabrics 场景下，读写 NVMe 寄存器不是 MMIO**，而是通过 fabrics 的 `PROPERTY_GET/PROPERTY_SET` 在 admin qpair 上发送（host 构造/提交见 [nvme_fabric.c](file:///home/yi/dputest/opafa/lib/nvme/nvme_fabric.c#L16-L280)）。
+- **Target 做什么**
+  - 收到 opcode 为 `SPDK_NVME_OPC_FABRIC` 时走 fabrics 分发：
+    - admin 队列上允许 `PROPERTY_GET/SET`（见 [nvmf_ctrlr_process_fabrics_cmd](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c#L3954-L4002)）。
+  - 收到普通 NVMe admin opcode（Identify/GetFeature/SetFeature/KeepAlive…）走 admin 分发（见 [ctrlr.c](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c#L3920-L3952)）。
+  - 整个请求执行入口会先把 request 挂到 `qpair->outstanding`，再按 fabrics/admin/io 分流（见 [spdk_nvmf_request_exec](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c#L4941-L4972)）。
+
+---
+
+**6) 建立 IO qpairs（每个 IO 队列都要重复“RDMA CM + NVMe-oF CONNECT”）**
+- **Host 做什么**
+  - 根据第 5 步 `SET_NUM_QUEUES` 的结果创建多个 IO qpairs。
+  - 对每个 IO qpair：
+    - 先走 RDMA CM 建链（同第 2、3 步），此时 `request_data.qid = io_qid`，`request_data.cntlid = ctrlr->cntlid`（见 [nvme_rdma_connect](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1184-L1190)）。
+    - 再在该 IO qpair 上发 `FABRIC/CONNECT`，并且 **IO connect 时 `nvmf_data->cntlid = ctrlr->cntlid`**（见 [nvme_fabric_qpair_connect_async](file:///home/yi/dputest/opafa/lib/nvme/nvme_fabric.c#L552-L556)）。
+- **Target 做什么**
+  - 收到 `CONNECT_REQUEST`：同样解析 private data 并创建 rqpair（见 [nvmf_rdma_connect](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1274-L1392)），之后 accept（见 [nvmf_rdma_event_accept](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1222-L1260)）。
+  - 收到 IO qpair 上的 `FABRIC/CONNECT`：根据 connect data 的 CNTLID 找到已存在 ctrlr，把该 IO qpair 绑定进去；绑定后 IO qpair 才进入可收发 I/O 的状态（同第 4、5 步的 connect/状态检查逻辑）。
+
+---
+
+**7) 进入正常 I/O（I/O 都在 IO qpairs 上）**
+- **Host 做什么**
+  - 将读写等 I/O 命令提交到某个 IO qpair。
+  - capsule cmd/cpl 走 **RDMA SEND/RECV**；数据面通常通过 **keyed SGL** 让 target 发起 RDMA READ/WRITE（host 侧组 SGL 的关键路径之一见 [nvme_rdma_connect](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1163-L1210) 附近同文件内的 request 组包函数）。
+- **Target 做什么**
+  - 收到 I/O cmd 后走 `nvmf_ctrlr_process_io_cmd`（分流入口见 [spdk_nvmf_request_exec](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c#L4941-L4972)）。
+  - 数据搬运根据方向选择 `IBV_WR_RDMA_WRITE`（C->H）或 `IBV_WR_RDMA_READ`（H->C）（见 [nvmf_rdma_setup_wr](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1394-L1409)）。
+
+----------------------------------------------
+io
+          
+**总体队列对应关系（先给结论）**
+- **NVMe IO SQ/CQ**：逻辑上的 I/O 队列，host 在 IO qpair 上提交/回收请求。
+- **RDMA SQ/RQ/CQ**：真实传输队列；capsule cmd/resp 走 **SEND/RECV**，数据走 **RDMA READ/WRITE**。
+- **READ/WRITE 差异**：WRITE 先 RDMA READ 把数据拉到 target；READ 先 target 读盘，再 RDMA WRITE 把数据推到 host，最后都 SEND completion。
+
+---
+
+**Host 侧（按时序，READ/WRITE 共用，差异标注）**
+- **1) 选定 IO qpair（NVMe IO SQ/CQ）并提交请求**  
+  入口是 RDMA 传输的 `qpair_submit_request`：[nvme_rdma_qpair_submit_request](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L2527-L2579)。  
+- **2) 生成 capsule + SGL（在 IO SQ 上的命令封装）**  
+  - 连续内存：Keyed SGL（rkey+addr+len）[nvme_rdma_build_contig_request](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1562-L1622)  
+  - SGL/散布：填充 `cmd->sgl[]` [nvme_rdma_build_sgl_request](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1624-L1683)  
+  - 若满足 in-capsule 条件，可能走 inline [nvme_rdma_build_contig_inline_request](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1484-L1559)  
+- **3) RDMA SQ：发送 capsule cmd（SEND）**  
+  `_nvme_rdma_qpair_submit_request` 把 SEND WR 排入 RDMA SQ 并提交 [nvme_rdma_qpair_submit_request](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L2527-L2579)、[_nvme_rdma_qpair_submit_request](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L2499-L2524)。  
+- **4) RDMA RQ：接收 completion（RECV）**  
+  建链阶段已提前 post RECV，用于接 target 的 completion capsule [nvme_rdma_connect_established](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1107-L1159)。  
+- **5) RDMA CQ：轮询 SEND/RECV 完成，触发 NVMe CQ 完成回调**  
+  RDMA CQ 完成由 `nvme_rdma_qpair_process_completions` 处理 [nvme_rdma_qpair_process_completions](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L2969-L3054)。  
+- **READ/WRITE 差异（Host 视角）**  
+  - **WRITE**：capsule 里携带 host 内存 SGL，target 用 RDMA READ 拉取。  
+  - **READ**：target 完成数据后 RDMA WRITE 回 host，最后 SEND completion。  
+
+---
+
+**Target 侧（按时序，READ/WRITE 共用，差异标注）**
+- **1) RDMA RQ：接收 capsule cmd**  
+  qpair 资源中预置 RECV WR（capsule cmd + 可选 in-capsule data）[nvmf_rdma_resources_create](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L668-L813)。  
+- **2) RDMA CQ：RECV 完成后进入请求状态机**  
+  请求进入 `RDMA_REQUEST_STATE_NEW`，解析 cmd，判定 xfer 方向 [nvmf_rdma_request_process](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L2089-L2196)。  
+- **3) WRITE：先 RDMA READ 拉数据（H->C）**  
+  - 进入 `DATA_TRANSFER_TO_CONTROLLER_PENDING` 队列 [nvmf_rdma_request_process](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L2225-L2232)  
+  - 通过 `request_transfer_in` 发起 RDMA READ（走 RDMA SQ）[request_transfer_in](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1086-L1113)  
+- **4) 执行 IO：bdev 读/写**  
+  - IO 分发入口 [nvmf_ctrlr_process_io_cmd](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c#L4566-L4603)  
+  - READ/WRITE 实际 bdev 调用：[nvmf_bdev_ctrlr_read_cmd](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr_bdev.c#L356-L405) / [nvmf_bdev_ctrlr_write_cmd](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr_bdev.c#L409-L458)  
+- **5) READ：完成后 RDMA WRITE 回 host（C->H）**  
+  - 执行完成进入 `DATA_TRANSFER_TO_HOST_PENDING` [nvmf_rdma_request_process](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L2358-L2367)  
+  - `request_transfer_out` 中组装 **RDMA WRITE + SEND completion** [request_transfer_out](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1156-L1218)  
+- **6) RDMA SQ：发送 completion（SEND）**  
+  completion 通过 RDMA SEND 发回 host（同上 `request_transfer_out`）。  
+
+---
+
+**按队列的“完成路径”总结（READ/WRITE）**
+- **NVMe IO SQ/CQ（Host 逻辑）**  
+  Host 在 IO SQ 提交 → RDMA SEND capsule → Target 执行 → completion capsule 回到 host → Host 处理为 IO CQ completion。  
+- **RDMA RQ/CQ（Target）**  
+  RQ 收 capsule → CQ 触发请求状态机 → 可能触发 RDMA READ/WRITE → CQ 完成后进入完成态 → SEND completion。  
+- **RDMA RQ/CQ（Host）**  
+  RQ 收 completion capsule → CQ 触发回调，完成 NVMe IO。  
+
+---
+          
+**角色定位：谁负责什么**
+- **Host 侧 NVMe SQ/CQ（逻辑队列）**：I/O 命令在 IO qpair 上提交并完成回调，逻辑上对应 NVMe SQ/CQ；RDMA 传输实现通过 `qpair_submit_request` 把请求交给 RDMA 层发送 [nvme_rdma_qpair_submit_request](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L2527-L2579)。
+- **Target 侧“NVMe SQ/CQ”**：没有真实 NVMe SQ/CQ 内存队列，而是把收到的 capsule 转换成 `spdk_nvmf_request` 并进入执行路径 [spdk_nvmf_request_exec](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c#L4941-L4972)，最终走到 bdev 执行 [nvmf_ctrlr_process_io_cmd](file:///home/yi/dputest/opafa/lib/nvmf/ctrlr.c#L4566-L4603)。
+- **RDMA SQ（两端）**：承载 SEND/READ/WRITE。Host 用 SEND 发 capsule cmd；Target 用 READ/WRITE 搬运数据并 SEND completion（详见下方交互路径）。
+- **RDMA RQ（两端）**：承载 RECV。Host 用来接 completion capsule；Target 用来接 command capsule（接收资源由 RDMA RECV WR 预先 post）。
+- **RDMA CQ（两端）**：回收 SEND/RECV/READ/WRITE 的完成，驱动状态机推进与资源回收。
+
+---
+
+**交互关系（命令流 + 数据流 + 完成流）**
+- **命令流（capsule cmd）**  
+  - Host：把 NVMe cmd 编成 capsule，走 RDMA SEND 入 SQ [nvme_rdma_qpair_submit_request](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L2527-L2579)。  
+  - Target：RDMA RQ 接收 capsule；请求进入 RDMA 状态机并解析 cmd [nvmf_rdma_request_process](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L2089-L2196)。  
+
+- **数据流（READ/WRITE 的差异）**  
+  - **WRITE（Host→Target）**：Target 发起 RDMA READ 把数据从 host 拉过来（走 RDMA SQ）[request_transfer_in](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1086-L1113)。  
+  - **READ（Target→Host）**：Target 执行完 bdev read 后用 RDMA WRITE 把数据写回 host（走 RDMA SQ）[request_transfer_out](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1156-L1218)。  
+
+- **完成流（capsule completion）**  
+  - Target：在 `request_transfer_out` 里把 RDMA SEND（completion capsule）排到 SQ [request_transfer_out](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L1156-L1218)。  
+  - Host：RDMA RQ 收到 completion capsule 后在 CQ 里处理，触发 NVMe 完成回调 [nvme_rdma_qpair_process_completions](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L2969-L3054)。  
+
+---
+
+**为什么“交互”要预先 post RQ（RECV）**
+- **Host 侧**：建链后预先 post RECV，用于接 completion capsule [nvme_rdma_connect_established](file:///home/yi/dputest/opafa/lib/nvme/nvme_rdma.c#L1107-L1159)。  
+- **Target 侧**：为每个 qpair 配置 RECV WR，用于接 command capsule [nvmf_rdma_resources_create](file:///home/yi/dputest/opafa/lib/nvmf/rdma.c#L668-L813)。  
+
+---
+
+**一句话总结交互模型**
+- **Host 的 NVMe IO SQ/CQ 是“逻辑接口”**，实际命令与完成通过 **RDMA SEND/RECV** 承载；  
+- **数据搬运用 RDMA READ/WRITE**（WRITE：target READ；READ：target WRITE）；  
+- **Target 侧把 capsule 变成 nvmf_request 并执行**，最终通过 RDMA SEND completion 回到 host，由 host 完成 NVMe IO CQ 回调。

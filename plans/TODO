@@ -1,0 +1,36 @@
+IO 命令缺失项（待实现）
+  - 背景
+    - 当前库已实现：Read/Write（sync+async）、Discard(DSM deallocate，仅 async)、Write Zeroes（仅 async）
+    - 本文件用于提醒后续补齐常用但缺失的 NVMe NVM I/O 命令支持
+  - 缺失：NVM I/O（常用）
+    - Flush（opcode 0x00）：无 public API、无命令构造与提交流程
+    - Compare（opcode 0x05）：无 public API、无实现
+    - Verify（opcode 0x0c）：无 public API、无实现
+    - Write Uncorrectable（opcode 0x04）：无 public API、无实现
+  - 缺失：Reservations（按需）
+    - Reservation Register（0x0d）
+    - Reservation Report（0x0e）
+    - Reservation Acquire（0x11）
+    - Reservation Release（0x15）
+  - 缺失：Zoned（按需）
+    - Zone Management Send（0x79）
+    - Zone Management Receive（0x7a）
+    - Zone Append（0x7d）
+
+1. 进一步简化transport层，因为只有RDMA，所以无需额外的transport接口
+
+---------------------------------
+- 统一channel体验
+  - 交付：CPU/GPU channel对上层API透明，统一错误处理与统计；加入GPU channel健康检查/重连策略。
+  - 验证：CPU/GPU channel可共存，性能符合预期。
+
+--------------------------------------
+
+尝试修改rdma-core，并不再依赖DOCA，保证兼容性（其他品牌的网卡也能正常使用）
+在现有 rdma-core / 内核 RDMA 驱动上扩展对 GPU mem 的支持（内核态 offload）
+   - 思路：
+     - **不改上层 NVMe-oF 协议栈**：仍然使用现有 librdmacm + nvme_rdma_cm_req，保持 Connect/队列协商逻辑不变。
+     - **在 rdma_create_qp / ibv_create_cq 内部扩展**：允许为 QP/CQ 的 WQE ring / CQE ring 选择 GPU BAR / GPU 显存作为 backing store。
+     - **使用 NVIDIA P2P 内核 API**：在内核 RDMA 驱动中通过 `nvidia_p2p_get_pages_persistent` + `nvidia_p2p_dma_map_pages` 获取 GPU 页面并建立 DMA 映射，把这些物理页作为 QP/CQ 的 ring buffer。
+
+

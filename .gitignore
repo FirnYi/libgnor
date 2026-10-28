@@ -1,0 +1,54 @@
+# Build directories and dependency files
+build/
+*.d
+
+# Compiled object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled headers
+*.gch
+*.pch
+
+# Shared libraries
+*.so
+*.dylib
+*.dll
+
+# Static libraries
+*.lai
+*.la
+*.a
+*.lib
+
+# Fortran module files
+*.mod
+*.smod
+
+# Executables and test programs
+*.exe
+*.out
+*.app
+nvmf-check
+test-*
+
+# Editor settings, compilation database, and tool caches
+.vscode/
+compile_commands.json
+.cache/
+
+# Python virtual environment
+.venv/
+
+# Binary data, matrix, and graph data files
+*.bin
+*.mat
+*.col
+*.dst
+*.val
+
+# Python bytecode
+__pycache__/
+*.pyc

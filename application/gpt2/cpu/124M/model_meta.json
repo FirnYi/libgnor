@@ -1,0 +1,8 @@
+{
+  "source_path": "/home/yi/dputest/cudatest/libnvmf/application/gpt2/data/gpt2_124M_bf16.bin",
+  "raw_size": 248952832,
+  "padded_size": 248954880,
+  "pad_bytes": 2048,
+  "page_size": 4096,
+  "source_sha256": "6661f45628102b4c6e86835d9057b5ba2c024dbf9b81445175e258b7878a1a6f"
+}

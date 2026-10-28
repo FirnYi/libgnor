@@ -1,0 +1,95 @@
+Subject: [PATCH] nvmf/rdma: include command opcode in completion errors
+
+Base: 559f03a9ad9526542fb20e67e96d135aa601c4ea
+Source-fork: 763189f5b048d4d28c467d7436ee4a86abbd15ec
+Based on the diagnostic change in f0acd2bbb. Cache SEND/DATA opcodes
+at request receipt and preserve them before request recycling; report
+unavailable for RECV errors. Flush
+completions retain their existing debug-only logging.
+SPDX-License-Identifier: BSD-3-Clause
+
+diff --git a/lib/nvmf/rdma.c b/lib/nvmf/rdma.c
+--- a/lib/nvmf/rdma.c
++++ b/lib/nvmf/rdma.c
+@@ -232,6 +232,8 @@
+ 	struct spdk_nvmf_request		req;
+ 
+ 	bool					fused_failed;
++	/* The receive buffer can be reposted before SEND/DATA completion. */
++	uint8_t					command_opcode;
+ 
+ 	struct spdk_nvmf_rdma_wr		data_wr;
+ 	struct spdk_nvmf_rdma_wr		rsp_wr;
+@@ -2154,6 +2156,7 @@
+ 
+ 			/* The first element of the SGL is the NVMe command */
+ 			rdma_req->req.cmd = (union nvmf_h2c_msg *)rdma_recv->sgl[0].addr;
++			rdma_req->command_opcode = rdma_req->req.cmd->nvmf_cmd.opcode;
+ 			memset(rdma_req->req.rsp, 0, sizeof(*rdma_req->req.rsp));
+ 			rdma_req->transfer_wr = &rdma_req->data.wr;
+ 
+@@ -4647,7 +4650,7 @@
+ }
+ 
+ static inline void
+-nvmf_rdma_log_wc_status(struct spdk_nvmf_rdma_qpair *rqpair, struct ibv_wc *wc)
++nvmf_rdma_log_wc_status(struct spdk_nvmf_rdma_qpair *rqpair, struct ibv_wc *wc, int opcode)
+ {
+ 	enum spdk_nvmf_rdma_wr_type wr_type = ((struct spdk_nvmf_rdma_wr *)wc->wr_id)->type;
+ 
+@@ -4659,9 +4662,14 @@
+ 			      rqpair->poller->cq, rqpair->qpair.state, rqpair->ibv_in_error_state, wc->wr_id,
+ 			      nvmf_rdma_wr_type_str(wr_type), wc->status, ibv_wc_status_str(wc->status));
+ 	} else {
+-		SPDK_ERRLOG("Error on CQ %p, (qp state %d, in_error %d) request 0x%lu, type %s, status: (%d): %s\n",
++		char opcode_text[16] = "unavailable";
++
++		if (opcode >= 0) {
++			snprintf(opcode_text, sizeof(opcode_text), "0x%02x", (unsigned int)opcode);
++		}
++		SPDK_ERRLOG("Error on CQ %p, (qp state %d, in_error %d) request 0x%lu, type %s, status: (%d): %s (opcode=%s)\n",
+ 			    rqpair->poller->cq, rqpair->qpair.state, rqpair->ibv_in_error_state, wc->wr_id,
+-			    nvmf_rdma_wr_type_str(wr_type), wc->status, ibv_wc_status_str(wc->status));
++			    nvmf_rdma_wr_type_str(wr_type), wc->status, ibv_wc_status_str(wc->status), opcode_text);
+ 	}
+ }
+ 
+@@ -4675,6 +4683,7 @@
+ 	struct spdk_nvmf_rdma_recv	*rdma_recv;
+ 	struct spdk_nvmf_rdma_qpair	*rqpair, *tmp_rqpair;
+ 	int reaped, i;
++	int error_opcode;
+ 	int count = 0;
+ 	int rc;
+ 	bool error = false;
+@@ -4707,6 +4716,21 @@
+ 	for (i = 0; i < reaped; i++) {
+ 
+ 		rdma_wr = (struct spdk_nvmf_rdma_wr *)wc[i].wr_id;
++
++		/* Save the opcode before processing can recycle the request/recv buffer.
++		 * RECV errors do not guarantee that a valid command was received. */
++		error_opcode = -1;
++		if (spdk_unlikely(wc[i].status && wc[i].status != IBV_WC_WR_FLUSH_ERR)) {
++			rdma_req = NULL;
++			if (rdma_wr->type == RDMA_WR_TYPE_DATA) {
++				rdma_req = SPDK_CONTAINEROF(rdma_wr, struct spdk_nvmf_rdma_request, data_wr);
++			} else if (rdma_wr->type == RDMA_WR_TYPE_SEND) {
++				rdma_req = SPDK_CONTAINEROF(rdma_wr, struct spdk_nvmf_rdma_request, rsp_wr);
++			}
++			if (rdma_req != NULL) {
++				error_opcode = rdma_req->command_opcode;
++			}
++		}
+ 
+ 		switch (rdma_wr->type) {
+ 		case RDMA_WR_TYPE_SEND:
+@@ -4817,7 +4841,7 @@
+ 		/* Handle error conditions */
+ 		if (spdk_unlikely(wc[i].status)) {
+ 			rqpair->ibv_in_error_state = true;
+-			nvmf_rdma_log_wc_status(rqpair, &wc[i]);
++			nvmf_rdma_log_wc_status(rqpair, &wc[i], error_opcode);
+ 
+ 			error = true;
+ 

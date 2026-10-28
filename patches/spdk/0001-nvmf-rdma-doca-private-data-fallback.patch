@@ -1,0 +1,57 @@
+Subject: [PATCH] nvmf/rdma: accept missing DOCA Native CM private data
+
+Base: 559f03a9ad9526542fb20e67e96d135aa601c4ea
+Source-fork: 763189f5b048d4d28c467d7436ee4a86abbd15ec
+Extracted from 4fdb91ecd and f0acd2bbb; fallback behavior is unchanged.
+SPDX-License-Identifier: BSD-3-Clause
+
+diff --git a/lib/nvmf/rdma.c b/lib/nvmf/rdma.c
+--- a/lib/nvmf/rdma.c
++++ b/lib/nvmf/rdma.c
+@@ -1280,6 +1280,7 @@
+ 	const struct spdk_nvmf_rdma_request_private_data *private_data = NULL;
+ 	uint16_t			max_queue_depth;
+ 	uint16_t			max_read_depth;
++	bool				use_fallback = false;
+ 
+ 	rtransport = SPDK_CONTAINEROF(transport, struct spdk_nvmf_rdma_transport, transport);
+ 
+@@ -1289,12 +1290,32 @@
+ 	rdma_param = &event->param.conn;
+ 	if (rdma_param->private_data == NULL ||
+ 	    rdma_param->private_data_len < sizeof(struct spdk_nvmf_rdma_request_private_data)) {
+-		SPDK_ERRLOG("connect request: no private data provided\n");
+-		nvmf_rdma_event_reject(event->id, SPDK_NVMF_RDMA_ERROR_INVALID_PRIVATE_DATA_LENGTH);
+-		return -1;
+-	}
+-
+-	private_data = rdma_param->private_data;
++		use_fallback = true;
++	} else {
++		private_data = rdma_param->private_data;
++		/* DOCA may send zeroed private data; hrqsize/hsqsize=0 yields unusable queue depth */
++		if (private_data->hrqsize == 0 && private_data->hsqsize == 0) {
++			SPDK_WARNLOG("connect request: private data has hrqsize=0 hsqsize=0, using fallback\n");
++			use_fallback = true;
++		}
++	}
++
++	if (use_fallback) {
++		/* Fallback for DOCA Native initiators that cannot send RDMA CM private data
++		 * (e.g. doca_rdma_connect_to_addr does not expose private data), or when
++		 * provided private data is invalid (zeros). qid and cntlid will be overwritten
++		 * from the Connect capsule. */
++		static const struct spdk_nvmf_rdma_request_private_data default_pd = {
++			.recfmt = 0,
++			.qid = 0,
++			.hrqsize = 128,
++			.hsqsize = 128,
++			.cntlid = 0,
++		};
++		SPDK_WARNLOG("connect request: no/invalid private data, using fallback (recfmt=0, qid=0, hrqsize=128, hsqsize=128)\n");
++		private_data = &default_pd;
++	}
++
+ 	if (private_data->recfmt != 0) {
+ 		SPDK_ERRLOG("Received RDMA private data with RECFMT != 0\n");
+ 		nvmf_rdma_event_reject(event->id, SPDK_NVMF_RDMA_ERROR_INVALID_RECFMT);
