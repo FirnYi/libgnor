@@ -1,6 +1,6 @@
 # libgnor
 
-面向 CPU/GPU 的 NVMe-oF RDMA 客户端库。当前构建目标和公开头文件沿用 `libnvmf` 名称。
+面向 CPU/GPU 的 NVMe-oF RDMA 客户端库。当前构建目标和公开头文件沿用 `libnvmf` 名称 (等待后续提交统一为libgnor)。
 
 客户端构建需要 CUDA、DOCA GPUNetIO/RDMA、Verbs 和 RDMA CM；配置入口为 `CMakeLists.txt`。
 SPDK 不参与客户端构建，是可选的服务端及集成验证依赖。
