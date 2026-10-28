@@ -5,15 +5,31 @@
 客户端构建需要 CUDA、DOCA GPUNetIO/RDMA、Verbs 和 RDMA CM；配置入口为 `CMakeLists.txt`。
 SPDK 不参与客户端构建，是可选的服务端及集成验证依赖。
 
-## SPDK target
+## 构建客户端
 
-本仓库使用官方 SPDK 固定版本的子模块，以及一个必选兼容补丁和两个可选诊断补丁：
+在主仓库根目录按本机 CUDA、DOCA、Verbs 环境构建 libgnor：
 
 ```sh
-./scripts/prepare-spdk.sh
-# 可选：同时启用 opcode 错误日志和每 qpair 性能统计
-./scripts/prepare-spdk.sh --with-rdma-error-opcode --with-rdma-qpair-stats
+cmake -S . -B build
+cmake --build build -j"$(nproc)"
 ```
 
-部署与验证见 [SPDK target 文档](docs/spdk-target.md)，修改来源和限制见
-[补丁说明](patches/spdk/README.md)。只构建客户端时不需要初始化 SPDK。
+只构建客户端时不需要初始化 SPDK。当前主库 CMake 的 CPU 示例也链接 CUDA/DOCA
+相关库，不代表 CPU 示例可在没有这些构建依赖时独立编译。
+
+## 连接 SPDK target
+
+先按 [SPDK target 配置与补丁说明](patches/spdk/README.md)准备官方 SPDK 子模块、
+应用补丁并创建 target；该文档也介绍了两个可选诊断补丁和 host 授权配置。
+SPDK target 本身不需要 CUDA 或 DOCA。
+
+在客户端运行以下示例。将 `--traddr`、`--trsvcid` 和 `--nqn` 替换为 target 的
+RDMA 地址、监听端口和 subsystem NQN，将 `--ib-dev` 替换为客户端 RDMA 网卡名称。
+客户端的 host NQN 必须符合 target 的授权配置；自动生成 host NQN 时的测试配置见上述文档。
+示例会写入数据，应连接用于测试的 Malloc bdev。
+
+```sh
+./build/examples/nvmf-io --transport=rdma --traddr=192.0.2.10 --trsvcid=4420 --nqn=nqn.2026-09.io.libgnor:test
+./build/examples/nvmf-gpu-io-verify --transport=rdma --traddr=192.0.2.10 --trsvcid=4420 --nqn=nqn.2026-09.io.libgnor:test --ib-dev=mlx5_0
+```
+

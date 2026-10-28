@@ -1,7 +1,8 @@
-# SPDK target 补丁
+# SPDK target 配置与补丁
 
 本目录维护 libgnor 的 NVMe-oF RDMA target 兼容修改。libgnor 自身的 CMake
-不编译或链接 SPDK；部署 GPU DOCA Native target 时才需要准备此子模块。
+不编译或链接 SPDK；部署与 libgnor GPU DOCA Native 路径兼容的 target 时需要准备此子模块。
+本流程使用官方 SPDK 固定提交和主仓库保存的补丁，以下命令均从主仓库根目录执行。
 
 - 上游：<https://github.com/spdk/spdk.git>
 - 基线：`559f03a9ad9526542fb20e67e96d135aa601c4ea`，同时保存在 `BASE` 和主仓库 gitlink 中。
@@ -67,6 +68,94 @@ fork 中的无条件 fallback，没有新增 transport 开关。fallback 还会�
 该补丁会增加正常 I/O 路径的取时钟、计数和遍历开销，默认不应用。
 报告基准结果时必须记录启用的补丁组合，并对比关闭统计时的性能。
 
+## 获取和准备
+
+克隆 libgnor 后，在主仓库根目录执行（需要 Git、Bash、Python 3 和网络）：
+
+```sh
+./scripts/prepare-spdk.sh
+```
+
+脚本会初始化 `spdk/` 及其嵌套依赖，然后应用必选握手补丁。可选诊断：
+
+```sh
+./scripts/prepare-spdk.sh --with-rdma-error-opcode
+./scripts/prepare-spdk.sh --with-rdma-qpair-stats
+./scripts/prepare-spdk.sh --with-rdma-error-opcode --with-rdma-qpair-stats
+```
+
+以上是不同组合的示例，不是需要逐条执行的序列。脚本允许在现有组合上追加补丁，
+但不会自动移除补丁。要减少补丁，使用新的干净克隆；不要对有本地工作的目录执行
+强制 reset/clean。再次调用时需要继续传入已经启用的所有可选参数。
+
+```sh
+# 离线检查源码覆盖层；不初始化嵌套依赖，不代表已经具备编译条件
+./scripts/prepare-spdk.sh --skip-submodules
+
+# 核对默认组合已经应用，不下载、不改变工作文件
+./scripts/prepare-spdk.sh --check
+```
+
+可选组合的 `--check` 也要带对应参数。检查可能在 Git 对象库写入用于比较的临时树，
+但不修改真实索引或工作文件。脚本以主仓库索引中的 gitlink 校验 `BASE`，因此修改
+基线的维护者需先暂存新的 gitlink，再执行准备脚本。
+
+脚本拒绝：错误 HEAD、额外受跟踪修改、暂存修改、非忽略的未跟踪文件、部分补丁、
+不同补丁组合，以及嵌套依赖的本地修改或版本偏移。忽略的构建产物可以保留。
+同时只运行一个准备进程，运行期间不要编辑 SPDK 文件。
+
+应用后主仓库显示 `spdk` modified 是预期状态；不要运行 `git add` 或 `git commit`
+把补丁覆盖层提交到 SPDK 子模块中，也不要用忽略子模块差异的配置掩盖它。
+GitHub 源码压缩包通常不包含子模块内容，此流程要求使用 Git 克隆。
+
+## 构建 target
+
+以下在 Linux 构建机上执行；不需要 CUDA 或 DOCA 来编译 SPDK target。
+首次安装系统依赖会调用包管理器，准备脚本本身不会安装系统软件：
+
+```sh
+sudo ./spdk/scripts/pkgdep.sh --rdma
+(
+    cd spdk &&
+    ./configure --with-rdma --disable-tests --disable-examples &&
+    make -j"$(nproc)"
+)
+```
+
+结果为 `spdk/build/bin/nvmf_tgt`（相对主仓库）。需要验证其他补丁组合时，在独立干净检出中手动构建。
+不要把仅补丁应用通过写成 target 编译或 GPU 实机测试通过。
+
+## 创建 Malloc bdev target
+
+在具备 RDMA 网卡的目标机上操作。以下配置使用内存盘，验证程序会写入其数据。
+先配置 hugepages；`PCI_ALLOWED=none` 防止 setup 脚本绑定本机存储设备：
+
+```sh
+sudo env PCI_ALLOWED=none HUGEMEM=2048 ./spdk/scripts/setup.sh
+sudo ./spdk/build/bin/nvmf_tgt -m 0x1 -r /var/tmp/libgnor-spdk.sock
+```
+
+在另一个终端创建 transport、内存盘和 subsystem。把地址替换为目标机 RDMA 地址，
+把 host NQN 替换为客户端实际使用的 NQN（客户端可通过 options 设置 host NQN）：
+
+```sh
+TARGET_RDMA_IP=192.0.2.10
+CLIENT_HOST_NQN=nqn.2014-08.org.nvmexpress:uuid:replace-with-client-host-id
+RPC=./spdk/scripts/rpc.py
+sudo "$RPC" -s /var/tmp/libgnor-spdk.sock nvmf_create_transport -t RDMA -q 128 -c 4096
+sudo "$RPC" -s /var/tmp/libgnor-spdk.sock bdev_malloc_create -b Malloc0 256 512
+sudo "$RPC" -s /var/tmp/libgnor-spdk.sock nvmf_create_subsystem nqn.2026-09.io.libgnor:test -s LIBGNOR0001
+sudo "$RPC" -s /var/tmp/libgnor-spdk.sock nvmf_subsystem_add_host nqn.2026-09.io.libgnor:test "$CLIENT_HOST_NQN"
+sudo "$RPC" -s /var/tmp/libgnor-spdk.sock nvmf_subsystem_add_ns nqn.2026-09.io.libgnor:test Malloc0
+sudo "$RPC" -s /var/tmp/libgnor-spdk.sock nvmf_subsystem_add_listener nqn.2026-09.io.libgnor:test -t rdma -a "$TARGET_RDMA_IP" -s 4420
+```
+
+若示例程序使用自动生成的 host NQN，可在隔离测试网络中创建 subsystem 时使用
+`-a` 允许任意 host，并省略 `nvmf_subsystem_add_host`；生产配置应显式授权 host。
+不要混淆 `nvmf_create_subsystem -a` 和 listener 的 `-a <IP>`。
+
+启动 target 后，按[根目录 README](../../README.md)构建 libgnor 并运行 CPU/GPU 客户端示例。
+
 ## 维护与许可
 
 使用主仓库中的 `scripts/prepare-spdk.sh`，不要在 `spdk/` 中提交补丁覆盖层。
@@ -78,5 +167,3 @@ GPU/RDMA 验证单独记录。不要把整个 fork 的 diff 重新打包进来�
 补丁沿用 SPDK 源文件的 BSD-3-Clause 许可，保留上游版权声明。
 许可证正文见 [LICENSE](LICENSE)，上游许可范围和例外见 `spdk/LICENSE`。
 SPDK 嵌套子模块各有自己的许可；此说明不为 libgnor 的其他文件指定许可证。
-
-构建、部署和验证步骤见 [target 文档](../../docs/spdk-target.md)。
