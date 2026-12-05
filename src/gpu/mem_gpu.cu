@@ -3,11 +3,11 @@
 #include <assert.h>
 #include <cuda_runtime.h>
 
-#include "libnvmf/nvmf_gpu.cuh"
+#include "libgnor/gnor_gpu.cuh"
 #include "internal/gpu_internal.cuh"
 
 /* Validate that [addr, addr+len) is within the buddy allocator range. */
-__device__ int nvmf_gpu_check_buddy(struct nvmf_gpu_buddy_desc *buddy,
+__device__ int gnor_gpu_check_buddy(struct gnor_gpu_buddy_desc *buddy,
                                     const void *addr,
                                     uint64_t len)
 {
@@ -33,16 +33,16 @@ __device__ int nvmf_gpu_check_buddy(struct nvmf_gpu_buddy_desc *buddy,
 }
 
 enum {
-    NVMF_GPU_BUDDY_ORDER_INVALID = 0U,
-    NVMF_GPU_BUDDY_ORDER_L0 = 1U,
-    NVMF_GPU_BUDDY_ORDER_L1 = 2U,
-    NVMF_GPU_BUDDY_ORDER_L2 = 3U,
+    GNOR_GPU_BUDDY_ORDER_INVALID = 0U,
+    GNOR_GPU_BUDDY_ORDER_L0 = 1U,
+    GNOR_GPU_BUDDY_ORDER_L1 = 2U,
+    GNOR_GPU_BUDDY_ORDER_L2 = 3U,
 };
 
-#define NVMF_GPU_BUDDY_L1_BLOCKS 16U
-#define NVMF_GPU_BUDDY_L2_BLOCKS 256U
+#define GNOR_GPU_BUDDY_L1_BLOCKS 16U
+#define GNOR_GPU_BUDDY_L2_BLOCKS 256U
 
-__device__ __forceinline__ uint32_t nvmf_gpu_bitmap_valid_mask(unsigned int word, unsigned int units)
+__device__ __forceinline__ uint32_t gnor_gpu_bitmap_valid_mask(unsigned int word, unsigned int units)
 {
     unsigned int start = word * 32U;
     if (start >= units) {
@@ -55,35 +55,35 @@ __device__ __forceinline__ uint32_t nvmf_gpu_bitmap_valid_mask(unsigned int word
     return (1U << remaining) - 1U;
 }
 
-__device__ __forceinline__ void nvmf_gpu_bitmap_clear_one(uint32_t *bitmap, uint32_t index)
+__device__ __forceinline__ void gnor_gpu_bitmap_clear_one(uint32_t *bitmap, uint32_t index)
 {
     uint32_t word = index / 32U;
     uint32_t bit = index % 32U;
     atomicAnd(&bitmap[word], ~(1U << bit));
 }
 
-__device__ __forceinline__ void nvmf_gpu_bitmap_set_one(uint32_t *bitmap, uint32_t index)
+__device__ __forceinline__ void gnor_gpu_bitmap_set_one(uint32_t *bitmap, uint32_t index)
 {
     uint32_t word = index / 32U;
     uint32_t bit = index % 32U;
     atomicOr(&bitmap[word], (1U << bit));
 }
 
-__device__ void nvmf_gpu_bitmap_set_range(uint32_t *bitmap, uint32_t start, uint32_t count)
+__device__ void gnor_gpu_bitmap_set_range(uint32_t *bitmap, uint32_t start, uint32_t count)
 {
     for (uint32_t i = 0; i < count; i++) {
-        nvmf_gpu_bitmap_set_one(bitmap, start + i);
+        gnor_gpu_bitmap_set_one(bitmap, start + i);
     }
 }
 
-__device__ void nvmf_gpu_bitmap_clear_range(uint32_t *bitmap, uint32_t start, uint32_t count)
+__device__ void gnor_gpu_bitmap_clear_range(uint32_t *bitmap, uint32_t start, uint32_t count)
 {
     for (uint32_t i = 0; i < count; i++) {
-        nvmf_gpu_bitmap_clear_one(bitmap, start + i);
+        gnor_gpu_bitmap_clear_one(bitmap, start + i);
     }
 }
 
-__device__ int nvmf_gpu_bitmap_alloc_range(uint32_t *bitmap,
+__device__ int gnor_gpu_bitmap_alloc_range(uint32_t *bitmap,
                                            uint32_t units,
                                            uint32_t units_needed,
                                            uint32_t *start_out)
@@ -94,7 +94,7 @@ __device__ int nvmf_gpu_bitmap_alloc_range(uint32_t *bitmap,
 
     uint32_t words = (units + 31U) / 32U;
     for (uint32_t word = 0; word < words; word++) {
-        uint32_t valid_mask = nvmf_gpu_bitmap_valid_mask(word, units);
+        uint32_t valid_mask = gnor_gpu_bitmap_valid_mask(word, units);
         if (valid_mask == 0U) {
             continue;
         }
@@ -145,7 +145,7 @@ __device__ int nvmf_gpu_bitmap_alloc_range(uint32_t *bitmap,
     return -ENOMEM;
 }
 
-__device__ __forceinline__ void nvmf_gpu_record_alloc_meta(struct nvmf_gpu_buddy_desc *buddy,
+__device__ __forceinline__ void gnor_gpu_record_alloc_meta(struct gnor_gpu_buddy_desc *buddy,
                                                             uint32_t first_block,
                                                             uint8_t order,
                                                             uint32_t span_blocks)
@@ -157,61 +157,61 @@ __device__ __forceinline__ void nvmf_gpu_record_alloc_meta(struct nvmf_gpu_buddy
     buddy->alloc_span_blocks[first_block] = span_blocks;
 }
 
-__device__ __forceinline__ void nvmf_gpu_clear_alloc_meta(struct nvmf_gpu_buddy_desc *buddy,
+__device__ __forceinline__ void gnor_gpu_clear_alloc_meta(struct gnor_gpu_buddy_desc *buddy,
                                                            uint32_t first_block)
 {
     if (!buddy->alloc_order || !buddy->alloc_span_blocks || first_block >= buddy->l0_units) {
         return;
     }
-    buddy->alloc_order[first_block] = NVMF_GPU_BUDDY_ORDER_INVALID;
+    buddy->alloc_order[first_block] = GNOR_GPU_BUDDY_ORDER_INVALID;
     buddy->alloc_span_blocks[first_block] = 0U;
 }
 
-__device__ int nvmf_gpu_split_l2_to_l1(struct nvmf_gpu_buddy_desc *buddy)
+__device__ int gnor_gpu_split_l2_to_l1(struct gnor_gpu_buddy_desc *buddy)
 {
     if (!buddy || !buddy->bitmap_l2 || !buddy->bitmap_l1 || buddy->l2_units == 0 || buddy->l1_units == 0) {
         return -ENOMEM;
     }
     uint32_t l2_unit = 0;
-    int rc = nvmf_gpu_bitmap_alloc_range(buddy->bitmap_l2, buddy->l2_units, 1U, &l2_unit);
+    int rc = gnor_gpu_bitmap_alloc_range(buddy->bitmap_l2, buddy->l2_units, 1U, &l2_unit);
     if (rc != 0) {
         return rc;
     }
-    uint32_t l1_start = l2_unit * NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t l1_start = l2_unit * GNOR_GPU_BUDDY_L1_BLOCKS;
     if (l1_start >= buddy->l1_units) {
         return -EINVAL;
     }
-    uint32_t l1_count = NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t l1_count = GNOR_GPU_BUDDY_L1_BLOCKS;
     if (l1_start + l1_count > buddy->l1_units) {
         l1_count = buddy->l1_units - l1_start;
     }
-    nvmf_gpu_bitmap_clear_range(buddy->bitmap_l1, l1_start, l1_count);
+    gnor_gpu_bitmap_clear_range(buddy->bitmap_l1, l1_start, l1_count);
     return 0;
 }
 
-__device__ int nvmf_gpu_split_l1_to_l0(struct nvmf_gpu_buddy_desc *buddy)
+__device__ int gnor_gpu_split_l1_to_l0(struct gnor_gpu_buddy_desc *buddy)
 {
     if (!buddy || !buddy->bitmap_l0 || !buddy->bitmap_l1 || buddy->l0_units == 0 || buddy->l1_units == 0) {
         return -ENOMEM;
     }
     uint32_t l1_unit = 0;
-    int rc = nvmf_gpu_bitmap_alloc_range(buddy->bitmap_l1, buddy->l1_units, 1U, &l1_unit);
+    int rc = gnor_gpu_bitmap_alloc_range(buddy->bitmap_l1, buddy->l1_units, 1U, &l1_unit);
     if (rc != 0) {
         return rc;
     }
-    uint32_t block_start = l1_unit * NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t block_start = l1_unit * GNOR_GPU_BUDDY_L1_BLOCKS;
     if (block_start >= buddy->l0_units) {
         return -EINVAL;
     }
-    uint32_t block_count = NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t block_count = GNOR_GPU_BUDDY_L1_BLOCKS;
     if (block_start + block_count > buddy->l0_units) {
         block_count = buddy->l0_units - block_start;
     }
-    nvmf_gpu_bitmap_clear_range(buddy->bitmap_l0, block_start, block_count);
+    gnor_gpu_bitmap_clear_range(buddy->bitmap_l0, block_start, block_count);
     return 0;
 }
 
-__device__ int nvmf_gpu_bitmap_claim_free_range(uint32_t *bitmap, uint32_t units, uint32_t start, uint32_t count)
+__device__ int gnor_gpu_bitmap_claim_free_range(uint32_t *bitmap, uint32_t units, uint32_t start, uint32_t count)
 {
     if (!bitmap || count == 0 || start >= units || start + count > units) {
         return -EINVAL;
@@ -258,80 +258,80 @@ __device__ int nvmf_gpu_bitmap_claim_free_range(uint32_t *bitmap, uint32_t units
     return 0;
 }
 
-__device__ void nvmf_gpu_try_merge_l1_to_l2(struct nvmf_gpu_buddy_desc *buddy, uint32_t l1_unit)
+__device__ void gnor_gpu_try_merge_l1_to_l2(struct gnor_gpu_buddy_desc *buddy, uint32_t l1_unit)
 {
-    if (!buddy || !buddy->bitmap_l1 || !buddy->bitmap_l2 || buddy->l1_units < NVMF_GPU_BUDDY_L1_BLOCKS || buddy->l2_units == 0) {
+    if (!buddy || !buddy->bitmap_l1 || !buddy->bitmap_l2 || buddy->l1_units < GNOR_GPU_BUDDY_L1_BLOCKS || buddy->l2_units == 0) {
         return;
     }
 
-    uint32_t group_start = (l1_unit / NVMF_GPU_BUDDY_L1_BLOCKS) * NVMF_GPU_BUDDY_L1_BLOCKS;
-    if (group_start + NVMF_GPU_BUDDY_L1_BLOCKS > buddy->l1_units) {
+    uint32_t group_start = (l1_unit / GNOR_GPU_BUDDY_L1_BLOCKS) * GNOR_GPU_BUDDY_L1_BLOCKS;
+    if (group_start + GNOR_GPU_BUDDY_L1_BLOCKS > buddy->l1_units) {
         return;
     }
 
-    int rc = nvmf_gpu_bitmap_claim_free_range(buddy->bitmap_l1,
+    int rc = gnor_gpu_bitmap_claim_free_range(buddy->bitmap_l1,
                                               buddy->l1_units,
                                               group_start,
-                                              NVMF_GPU_BUDDY_L1_BLOCKS);
+                                              GNOR_GPU_BUDDY_L1_BLOCKS);
     if (rc != 0) {
         return;
     }
 
-    uint32_t l2_unit = group_start / NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t l2_unit = group_start / GNOR_GPU_BUDDY_L1_BLOCKS;
     if (l2_unit >= buddy->l2_units) {
-        nvmf_gpu_bitmap_clear_range(buddy->bitmap_l1, group_start, NVMF_GPU_BUDDY_L1_BLOCKS);
+        gnor_gpu_bitmap_clear_range(buddy->bitmap_l1, group_start, GNOR_GPU_BUDDY_L1_BLOCKS);
         return;
     }
 
-    nvmf_gpu_bitmap_clear_one(buddy->bitmap_l2, l2_unit);
+    gnor_gpu_bitmap_clear_one(buddy->bitmap_l2, l2_unit);
 }
 
-__device__ void nvmf_gpu_try_merge_l0_to_l1(struct nvmf_gpu_buddy_desc *buddy, uint32_t first_block)
+__device__ void gnor_gpu_try_merge_l0_to_l1(struct gnor_gpu_buddy_desc *buddy, uint32_t first_block)
 {
-    if (!buddy || !buddy->bitmap_l0 || !buddy->bitmap_l1 || buddy->l0_units < NVMF_GPU_BUDDY_L1_BLOCKS || buddy->l1_units == 0) {
+    if (!buddy || !buddy->bitmap_l0 || !buddy->bitmap_l1 || buddy->l0_units < GNOR_GPU_BUDDY_L1_BLOCKS || buddy->l1_units == 0) {
         return;
     }
 
-    uint32_t group_start = (first_block / NVMF_GPU_BUDDY_L1_BLOCKS) * NVMF_GPU_BUDDY_L1_BLOCKS;
-    if (group_start + NVMF_GPU_BUDDY_L1_BLOCKS > buddy->l0_units) {
+    uint32_t group_start = (first_block / GNOR_GPU_BUDDY_L1_BLOCKS) * GNOR_GPU_BUDDY_L1_BLOCKS;
+    if (group_start + GNOR_GPU_BUDDY_L1_BLOCKS > buddy->l0_units) {
         return;
     }
 
-    int rc = nvmf_gpu_bitmap_claim_free_range(buddy->bitmap_l0,
+    int rc = gnor_gpu_bitmap_claim_free_range(buddy->bitmap_l0,
                                               buddy->l0_units,
                                               group_start,
-                                              NVMF_GPU_BUDDY_L1_BLOCKS);
+                                              GNOR_GPU_BUDDY_L1_BLOCKS);
     if (rc != 0) {
         return;
     }
 
-    uint32_t l1_unit = group_start / NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t l1_unit = group_start / GNOR_GPU_BUDDY_L1_BLOCKS;
     if (l1_unit >= buddy->l1_units) {
-        nvmf_gpu_bitmap_clear_range(buddy->bitmap_l0, group_start, NVMF_GPU_BUDDY_L1_BLOCKS);
+        gnor_gpu_bitmap_clear_range(buddy->bitmap_l0, group_start, GNOR_GPU_BUDDY_L1_BLOCKS);
         return;
     }
 
-    nvmf_gpu_bitmap_clear_one(buddy->bitmap_l1, l1_unit);
-    nvmf_gpu_try_merge_l1_to_l2(buddy, l1_unit);
+    gnor_gpu_bitmap_clear_one(buddy->bitmap_l1, l1_unit);
+    gnor_gpu_try_merge_l1_to_l2(buddy, l1_unit);
 }
 
-__device__ int nvmf_gpu_alloc_from_l0(struct nvmf_gpu_buddy_desc *buddy,
+__device__ int gnor_gpu_alloc_from_l0(struct gnor_gpu_buddy_desc *buddy,
                                       uint32_t blocks_needed,
                                       uint32_t size_bytes,
                                       struct iovec *iov)
 {
-    if (!buddy || !iov || !buddy->bitmap_l0 || blocks_needed == 0 || blocks_needed > NVMF_GPU_BUDDY_L1_BLOCKS) {
+    if (!buddy || !iov || !buddy->bitmap_l0 || blocks_needed == 0 || blocks_needed > GNOR_GPU_BUDDY_L1_BLOCKS) {
         return -EINVAL;
     }
     uint32_t first_block = 0;
-    int rc = nvmf_gpu_bitmap_alloc_range(buddy->bitmap_l0, buddy->l0_units, blocks_needed, &first_block);
+    int rc = gnor_gpu_bitmap_alloc_range(buddy->bitmap_l0, buddy->l0_units, blocks_needed, &first_block);
     while (rc != 0) {
-        if (nvmf_gpu_split_l1_to_l0(buddy) == 0) {
-            rc = nvmf_gpu_bitmap_alloc_range(buddy->bitmap_l0, buddy->l0_units, blocks_needed, &first_block);
+        if (gnor_gpu_split_l1_to_l0(buddy) == 0) {
+            rc = gnor_gpu_bitmap_alloc_range(buddy->bitmap_l0, buddy->l0_units, blocks_needed, &first_block);
             continue;
         }
-        if (nvmf_gpu_split_l2_to_l1(buddy) == 0) {
-            rc = nvmf_gpu_bitmap_alloc_range(buddy->bitmap_l0, buddy->l0_units, blocks_needed, &first_block);
+        if (gnor_gpu_split_l2_to_l1(buddy) == 0) {
+            rc = gnor_gpu_bitmap_alloc_range(buddy->bitmap_l0, buddy->l0_units, blocks_needed, &first_block);
             continue;
         }
         return -ENOMEM;
@@ -339,47 +339,47 @@ __device__ int nvmf_gpu_alloc_from_l0(struct nvmf_gpu_buddy_desc *buddy,
 
     iov->iov_base = buddy->base_addr + ((size_t)first_block * buddy->block_size);
     iov->iov_len = size_bytes;
-    nvmf_gpu_record_alloc_meta(buddy, first_block, NVMF_GPU_BUDDY_ORDER_L0, blocks_needed);
+    gnor_gpu_record_alloc_meta(buddy, first_block, GNOR_GPU_BUDDY_ORDER_L0, blocks_needed);
     return 0;
 }
 
-__device__ int nvmf_gpu_alloc_from_l1(struct nvmf_gpu_buddy_desc *buddy,
+__device__ int gnor_gpu_alloc_from_l1(struct gnor_gpu_buddy_desc *buddy,
                                       uint32_t blocks_needed,
                                       uint32_t size_bytes,
                                       struct iovec *iov)
 {
-    if (!buddy || !iov || !buddy->bitmap_l1 || blocks_needed <= NVMF_GPU_BUDDY_L1_BLOCKS ||
-        blocks_needed > NVMF_GPU_BUDDY_L2_BLOCKS) {
+    if (!buddy || !iov || !buddy->bitmap_l1 || blocks_needed <= GNOR_GPU_BUDDY_L1_BLOCKS ||
+        blocks_needed > GNOR_GPU_BUDDY_L2_BLOCKS) {
         return -EINVAL;
     }
 
-    uint32_t l1_needed = (blocks_needed + (NVMF_GPU_BUDDY_L1_BLOCKS - 1U)) / NVMF_GPU_BUDDY_L1_BLOCKS;
-    if (l1_needed == 0 || l1_needed > NVMF_GPU_BUDDY_L1_BLOCKS) {
+    uint32_t l1_needed = (blocks_needed + (GNOR_GPU_BUDDY_L1_BLOCKS - 1U)) / GNOR_GPU_BUDDY_L1_BLOCKS;
+    if (l1_needed == 0 || l1_needed > GNOR_GPU_BUDDY_L1_BLOCKS) {
         return -EINVAL;
     }
 
     uint32_t l1_start = 0;
-    int rc = nvmf_gpu_bitmap_alloc_range(buddy->bitmap_l1, buddy->l1_units, l1_needed, &l1_start);
+    int rc = gnor_gpu_bitmap_alloc_range(buddy->bitmap_l1, buddy->l1_units, l1_needed, &l1_start);
     while (rc != 0) {
-        if (nvmf_gpu_split_l2_to_l1(buddy) != 0) {
+        if (gnor_gpu_split_l2_to_l1(buddy) != 0) {
             return -ENOMEM;
         }
-        rc = nvmf_gpu_bitmap_alloc_range(buddy->bitmap_l1, buddy->l1_units, l1_needed, &l1_start);
+        rc = gnor_gpu_bitmap_alloc_range(buddy->bitmap_l1, buddy->l1_units, l1_needed, &l1_start);
     }
 
-    uint32_t first_block = l1_start * NVMF_GPU_BUDDY_L1_BLOCKS;
-    uint32_t span_blocks = l1_needed * NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t first_block = l1_start * GNOR_GPU_BUDDY_L1_BLOCKS;
+    uint32_t span_blocks = l1_needed * GNOR_GPU_BUDDY_L1_BLOCKS;
     if (first_block + span_blocks > buddy->l0_units) {
         span_blocks = buddy->l0_units - first_block;
     }
 
     iov->iov_base = buddy->base_addr + ((size_t)first_block * buddy->block_size);
     iov->iov_len = size_bytes;
-    nvmf_gpu_record_alloc_meta(buddy, first_block, NVMF_GPU_BUDDY_ORDER_L1, span_blocks);
+    gnor_gpu_record_alloc_meta(buddy, first_block, GNOR_GPU_BUDDY_ORDER_L1, span_blocks);
     return 0;
 }
 
-__device__ int nvmf_gpu_alloc_one_segment_iov(struct nvmf_gpu_buddy_desc *buddy,
+__device__ int gnor_gpu_alloc_one_segment_iov(struct gnor_gpu_buddy_desc *buddy,
                                          uint32_t blocks_needed,
                                          uint32_t size_bytes,
                                          struct iovec *iov)
@@ -387,16 +387,16 @@ __device__ int nvmf_gpu_alloc_one_segment_iov(struct nvmf_gpu_buddy_desc *buddy,
     if (!buddy || !iov || blocks_needed == 0 || size_bytes == 0) {
         return -EINVAL;
     }
-    if (blocks_needed <= NVMF_GPU_BUDDY_L1_BLOCKS) {
-        return nvmf_gpu_alloc_from_l0(buddy, blocks_needed, size_bytes, iov);
+    if (blocks_needed <= GNOR_GPU_BUDDY_L1_BLOCKS) {
+        return gnor_gpu_alloc_from_l0(buddy, blocks_needed, size_bytes, iov);
     }
-    if (blocks_needed <= NVMF_GPU_BUDDY_L2_BLOCKS) {
-        return nvmf_gpu_alloc_from_l1(buddy, blocks_needed, size_bytes, iov);
+    if (blocks_needed <= GNOR_GPU_BUDDY_L2_BLOCKS) {
+        return gnor_gpu_alloc_from_l1(buddy, blocks_needed, size_bytes, iov);
     }
     return -EINVAL;
 }
 
-__device__ void nvmf_gpu_buddy_free_iov(struct nvmf_gpu_buddy_desc *buddy,
+__device__ void gnor_gpu_buddy_free_iov(struct gnor_gpu_buddy_desc *buddy,
                                        struct iovec *iovs,
                                        uint32_t iovcnt)
 {
@@ -427,50 +427,50 @@ __device__ void nvmf_gpu_buddy_free_iov(struct nvmf_gpu_buddy_desc *buddy,
 
         uint8_t order = buddy->alloc_order[first_block];
         uint32_t span_blocks = buddy->alloc_span_blocks[first_block];
-        if (order == NVMF_GPU_BUDDY_ORDER_INVALID || span_blocks == 0U) {
-            assert(0 && "nvmf_gpu_buddy_free_iov: missing or invalid allocation metadata");
+        if (order == GNOR_GPU_BUDDY_ORDER_INVALID || span_blocks == 0U) {
+            assert(0 && "gnor_gpu_buddy_free_iov: missing or invalid allocation metadata");
             continue;
         }
         if (first_block + span_blocks > buddy->l0_units) {
             span_blocks = buddy->l0_units - first_block;
         }
 
-        if (order == NVMF_GPU_BUDDY_ORDER_L1) {
-            uint32_t l1_start = first_block / NVMF_GPU_BUDDY_L1_BLOCKS;
-            uint32_t l1_count = (span_blocks + (NVMF_GPU_BUDDY_L1_BLOCKS - 1U)) / NVMF_GPU_BUDDY_L1_BLOCKS;
-            nvmf_gpu_bitmap_clear_range(buddy->bitmap_l1, l1_start, l1_count);
+        if (order == GNOR_GPU_BUDDY_ORDER_L1) {
+            uint32_t l1_start = first_block / GNOR_GPU_BUDDY_L1_BLOCKS;
+            uint32_t l1_count = (span_blocks + (GNOR_GPU_BUDDY_L1_BLOCKS - 1U)) / GNOR_GPU_BUDDY_L1_BLOCKS;
+            gnor_gpu_bitmap_clear_range(buddy->bitmap_l1, l1_start, l1_count);
             for (uint32_t l1 = 0; l1 < l1_count; l1++) {
-                nvmf_gpu_try_merge_l1_to_l2(buddy, l1_start + l1);
+                gnor_gpu_try_merge_l1_to_l2(buddy, l1_start + l1);
             }
-        } else if (order == NVMF_GPU_BUDDY_ORDER_L2) {
-            uint32_t l2_start = first_block / NVMF_GPU_BUDDY_L2_BLOCKS;
-            uint32_t l2_count = (span_blocks + (NVMF_GPU_BUDDY_L2_BLOCKS - 1U)) / NVMF_GPU_BUDDY_L2_BLOCKS;
-            nvmf_gpu_bitmap_clear_range(buddy->bitmap_l2, l2_start, l2_count);
+        } else if (order == GNOR_GPU_BUDDY_ORDER_L2) {
+            uint32_t l2_start = first_block / GNOR_GPU_BUDDY_L2_BLOCKS;
+            uint32_t l2_count = (span_blocks + (GNOR_GPU_BUDDY_L2_BLOCKS - 1U)) / GNOR_GPU_BUDDY_L2_BLOCKS;
+            gnor_gpu_bitmap_clear_range(buddy->bitmap_l2, l2_start, l2_count);
         } else {
-            nvmf_gpu_bitmap_clear_range(buddy->bitmap_l0, first_block, span_blocks);
-            uint32_t merge_start = first_block / NVMF_GPU_BUDDY_L1_BLOCKS;
-            uint32_t merge_end = (first_block + span_blocks - 1U) / NVMF_GPU_BUDDY_L1_BLOCKS;
+            gnor_gpu_bitmap_clear_range(buddy->bitmap_l0, first_block, span_blocks);
+            uint32_t merge_start = first_block / GNOR_GPU_BUDDY_L1_BLOCKS;
+            uint32_t merge_end = (first_block + span_blocks - 1U) / GNOR_GPU_BUDDY_L1_BLOCKS;
             for (uint32_t l1 = merge_start; l1 <= merge_end; l1++) {
-                uint32_t group_block = l1 * NVMF_GPU_BUDDY_L1_BLOCKS;
-                nvmf_gpu_try_merge_l0_to_l1(buddy, group_block);
+                uint32_t group_block = l1 * GNOR_GPU_BUDDY_L1_BLOCKS;
+                gnor_gpu_try_merge_l0_to_l1(buddy, group_block);
             }
         }
 
-        nvmf_gpu_clear_alloc_meta(buddy, first_block);
+        gnor_gpu_clear_alloc_meta(buddy, first_block);
     }
 }
 
-__device__ void nvmf_gpu_channel_mem_free(struct nvmf_gpu_channel_desc *ctx,
+__device__ void gnor_gpu_channel_mem_free(struct gnor_gpu_channel_desc *ctx,
                                           struct iovec *iovs,
                                           uint32_t iovcnt)
 {
     if (!ctx || !iovs || iovcnt == 0) {
         return;
     }
-    nvmf_gpu_buddy_free_iov(&ctx->data_buddy, iovs, iovcnt);
+    gnor_gpu_buddy_free_iov(&ctx->data_buddy, iovs, iovcnt);
 }
 
-__device__ int nvmf_gpu_channel_mem_alloc(struct nvmf_gpu_channel_desc *ctx,
+__device__ int gnor_gpu_channel_mem_alloc(struct gnor_gpu_channel_desc *ctx,
                                           uint32_t size,
                                           struct iovec *iovs,
                                           uint32_t max_iov)
@@ -479,7 +479,7 @@ __device__ int nvmf_gpu_channel_mem_alloc(struct nvmf_gpu_channel_desc *ctx,
         return -EINVAL;
     }
 
-    struct nvmf_gpu_buddy_desc *buddy = &ctx->data_buddy;
+    struct gnor_gpu_buddy_desc *buddy = &ctx->data_buddy;
     if (!buddy || buddy->block_size == 0 || buddy->l0_units == 0 ||
         !buddy->base_addr || !buddy->bitmap_l0 || !buddy->bitmap_l1 || !buddy->bitmap_l2 ||
         !buddy->alloc_order || !buddy->alloc_span_blocks) {
@@ -492,11 +492,11 @@ __device__ int nvmf_gpu_channel_mem_alloc(struct nvmf_gpu_channel_desc *ctx,
     }
     uint32_t blocks_needed = size / block_size;
 
-    if (blocks_needed <= NVMF_GPU_BUDDY_L2_BLOCKS) {
+    if (blocks_needed <= GNOR_GPU_BUDDY_L2_BLOCKS) {
         if (max_iov < 1U) {
             return -ENOMEM;
         }
-        int rc = nvmf_gpu_alloc_one_segment_iov(buddy, blocks_needed, size, &iovs[0]);
+        int rc = gnor_gpu_alloc_one_segment_iov(buddy, blocks_needed, size, &iovs[0]);
         if (rc != 0) {
             return rc;
         }
@@ -507,19 +507,19 @@ __device__ int nvmf_gpu_channel_mem_alloc(struct nvmf_gpu_channel_desc *ctx,
     uint32_t remaining_bytes = size;
     uint32_t iovcnt = 0;
     while (remaining_blocks > 0) {
-        uint32_t seg_blocks = remaining_blocks > NVMF_GPU_BUDDY_L2_BLOCKS ?
-                              NVMF_GPU_BUDDY_L2_BLOCKS : remaining_blocks;
+        uint32_t seg_blocks = remaining_blocks > GNOR_GPU_BUDDY_L2_BLOCKS ?
+                              GNOR_GPU_BUDDY_L2_BLOCKS : remaining_blocks;
         uint32_t seg_bytes = seg_blocks * block_size;
         if (seg_bytes > remaining_bytes) {
             seg_bytes = remaining_bytes;
         }
         if (iovcnt >= max_iov) {
-            nvmf_gpu_buddy_free_iov(buddy, iovs, iovcnt);
+            gnor_gpu_buddy_free_iov(buddy, iovs, iovcnt);
             return -ENOMEM;
         }
-        int rc = nvmf_gpu_alloc_one_segment_iov(buddy, seg_blocks, seg_bytes, &iovs[iovcnt]);
+        int rc = gnor_gpu_alloc_one_segment_iov(buddy, seg_blocks, seg_bytes, &iovs[iovcnt]);
         if (rc != 0) {
-            nvmf_gpu_buddy_free_iov(buddy, iovs, iovcnt);
+            gnor_gpu_buddy_free_iov(buddy, iovs, iovcnt);
             return rc;
         }
         iovcnt++;
@@ -530,7 +530,7 @@ __device__ int nvmf_gpu_channel_mem_alloc(struct nvmf_gpu_channel_desc *ctx,
 }
 
 /* Register and use external, user-provided GPU buffers. */
-__device__ int nvmf_gpu_register_ext_buf(struct nvmf_gpu_channel_desc *ctx,
+__device__ int gnor_gpu_register_ext_buf(struct gnor_gpu_channel_desc *ctx,
                                          void *base,
                                          uint64_t len,
                                          uint32_t rkey,
@@ -541,8 +541,8 @@ __device__ int nvmf_gpu_register_ext_buf(struct nvmf_gpu_channel_desc *ctx,
     }
 
     for (uint32_t i = 0; i < ctx->ext_buf_cap; ++i) {
-        struct nvmf_gpu_ext_buf_desc *d = &ctx->ext_bufs[i];
-        uint32_t old = atomicCAS(&d->flags, 0U, NVMF_GPU_EXT_BUF_IN_USE);
+        struct gnor_gpu_ext_buf_desc *d = &ctx->ext_bufs[i];
+        uint32_t old = atomicCAS(&d->flags, 0U, GNOR_GPU_EXT_BUF_IN_USE);
         if (old == 0U) {
             d->base = (uint8_t *)base;
             d->len = len;
@@ -555,7 +555,7 @@ __device__ int nvmf_gpu_register_ext_buf(struct nvmf_gpu_channel_desc *ctx,
     return -ENOMEM;
 }
 
-__device__ int nvmf_gpu_unregister_ext_buf(struct nvmf_gpu_channel_desc *ctx,
+__device__ int gnor_gpu_unregister_ext_buf(struct gnor_gpu_channel_desc *ctx,
                                            uint32_t handle)
 {
     if (!ctx || !ctx->ext_bufs || ctx->ext_buf_cap == 0) {
@@ -565,7 +565,7 @@ __device__ int nvmf_gpu_unregister_ext_buf(struct nvmf_gpu_channel_desc *ctx,
         return -EINVAL;
     }
 
-    struct nvmf_gpu_ext_buf_desc *d = &ctx->ext_bufs[handle];
+    struct gnor_gpu_ext_buf_desc *d = &ctx->ext_bufs[handle];
     d->base = NULL;
     d->len = 0;
     d->rkey = 0;
@@ -574,7 +574,7 @@ __device__ int nvmf_gpu_unregister_ext_buf(struct nvmf_gpu_channel_desc *ctx,
 }
 
 /* Data is Verbs-registered GPU memory (single rkey for SPDK target RDMA). */
-__device__ void nvmf_gpu_get_buddy_addr_rkey(struct nvmf_gpu_channel_desc *ctx,
+__device__ void gnor_gpu_get_buddy_addr_rkey(struct gnor_gpu_channel_desc *ctx,
                                             void *buf,
                                             uint64_t *addr_out,
                                             uint32_t *rkey_out)
@@ -584,7 +584,7 @@ __device__ void nvmf_gpu_get_buddy_addr_rkey(struct nvmf_gpu_channel_desc *ctx,
 }
 
 /* Resolve external buffer handle + sub-range into RDMA address and rkey. */
-__device__ int nvmf_gpu_get_ext_addr_rkey(struct nvmf_gpu_channel_desc *ctx,
+__device__ int gnor_gpu_get_ext_addr_rkey(struct gnor_gpu_channel_desc *ctx,
                                           void *buf,
                                           unsigned long count,
                                           int ext_handle,
@@ -603,8 +603,8 @@ __device__ int nvmf_gpu_get_ext_addr_rkey(struct nvmf_gpu_channel_desc *ctx,
         return -EINVAL;
     }
 
-    struct nvmf_gpu_ext_buf_desc *d = &ctx->ext_bufs[idx];
-    if ((d->flags & NVMF_GPU_EXT_BUF_IN_USE) == 0U) {
+    struct gnor_gpu_ext_buf_desc *d = &ctx->ext_bufs[idx];
+    if ((d->flags & GNOR_GPU_EXT_BUF_IN_USE) == 0U) {
         return -EINVAL;
     }
 

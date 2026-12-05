@@ -1,7 +1,7 @@
-#ifndef _LIBNVMF_GPU_CUH_
-#define _LIBNVMF_GPU_CUH_
+#ifndef _LIBGNOR_GPU_CUH_
+#define _LIBGNOR_GPU_CUH_
 
-#include "libnvmf/nvmf.h"
+#include "libgnor/gnor.h"
 
 /* DOCA GPUNetIO Headers */
 #include <doca_gpunetio.h>
@@ -22,7 +22,7 @@ extern "C" {
  *
  * Describes a fixed-size block pool and its bitmap state in GPU memory.
  */
-struct nvmf_gpu_buddy_desc {
+struct gnor_gpu_buddy_desc {
     uint8_t *base_addr;
     uint32_t *bitmap_l0;
     uint32_t *bitmap_l1;
@@ -63,7 +63,7 @@ struct doca_gpu_buf_arr;
  *
  * In DOCA Native, req points to ctx->req_state.req_by_cid[cid].
  */
-struct nvmf_gpu_req {
+struct gnor_gpu_req {
     uint16_t cid;                                /**< Command identifier echoed by completion command_id. */
     uint32_t slot;                               /**< Slot index used for per-slot command/recv buffer resources. */
     uint32_t issue_id;                           /**< Compatibility field; core completion matching does not depend on it. */
@@ -78,14 +78,14 @@ struct nvmf_gpu_req {
 };
 
 /** Device-side: request binding and metadata (part of channel descriptor). */
-struct nvmf_gpu_channel_req_desc {
-    struct nvmf_gpu_req *req_by_cid;
+struct gnor_gpu_channel_req_desc {
+    struct gnor_gpu_req *req_by_cid;
     uint32_t *slot_bind_cid;
     uint32_t slot_count;              /**< Number of slots; must equal queue depth */
 };
 
 /** Device-side: slot allocation ring (part of channel descriptor). */
-struct nvmf_gpu_channel_slot_desc {
+struct gnor_gpu_channel_slot_desc {
     uint32_t *recv_ring_head;  /**< Consumer index; incremented when completion is processed */
     uint32_t *recv_ring_tail;  /**< Producer index; incremented when slot is allocated for submission */
     uint32_t *recv_slot_ring;  /**< Reserved: FIFO of slot indices for out-of-order completion */
@@ -93,7 +93,7 @@ struct nvmf_gpu_channel_slot_desc {
 };
 
 /** Device-side: CQ polling indices (part of channel descriptor). */
-struct nvmf_gpu_channel_poll_desc {
+struct gnor_gpu_channel_poll_desc {
     uint64_t *cq_idx;   /**< CQ consumer index for poll/verify kernel */
     uint32_t cq_depth;  /**< Queue depth; number of entries in buf_arrs */
 };
@@ -104,15 +104,15 @@ struct nvmf_gpu_channel_poll_desc {
  * Host fills these; GPU reads and builds the Connect capsule.
  * Matches fields needed for struct nvmf_connect_data.
  */
-#define NVMF_GPU_CONNECT_NQN_LEN 256
-struct nvmf_gpu_connect_params {
+#define GNOR_GPU_CONNECT_NQN_LEN 256
+struct gnor_gpu_connect_params {
     uint8_t  hostid[16];
     uint16_t cntlid;
     uint16_t qid;
     uint16_t sqsize;
     uint32_t kato;
-    char     subnqn[NVMF_GPU_CONNECT_NQN_LEN];
-    char     hostnqn[NVMF_GPU_CONNECT_NQN_LEN];
+    char     subnqn[GNOR_GPU_CONNECT_NQN_LEN];
+    char     hostnqn[GNOR_GPU_CONNECT_NQN_LEN];
 };
 
 /**
@@ -121,7 +121,7 @@ struct nvmf_gpu_connect_params {
  * Describes a user-registered GPU memory region (addr/len/rkey) that can be
  * used directly for NVMe-oF I/O instead of the internal data_buddy.
  */
-struct nvmf_gpu_ext_buf_desc {
+struct gnor_gpu_ext_buf_desc {
     uint8_t *base;   /**< Base address of the registered GPU buffer. */
     uint64_t len;    /**< Length in bytes of the buffer. */
     uint32_t rkey;   /**< Remote key for RDMA access to this buffer. */
@@ -131,30 +131,30 @@ struct nvmf_gpu_ext_buf_desc {
 /**
  * @brief GPU Channel Descriptor.
  *
- * Device-side view of a GPU channel. Populated by nvmf_gpu_get_context() from
- * the host nvmf_gpu_channel. Passed to GPU kernels for I/O submission.
+ * Device-side view of a GPU channel. Populated by gnor_gpu_get_context() from
+ * the host gnor_gpu_channel. Passed to GPU kernels for I/O submission.
  * Contains DOCA buf_arr handles, data buddy allocator, optional external buffers, and
  * request/slot/poll state.
  */
-struct nvmf_gpu_channel_desc {
+struct gnor_gpu_channel_desc {
     /* DOCA Native: RDMA and buffer handles */
     struct doca_gpu_dev_rdma *gpu_rdma;
 
     struct doca_gpu_buf_arr *cmd_buf_arr;
     struct doca_gpu_buf_arr *recv_buf_arr;
     struct doca_gpu_buf_arr *sgl_buf_arr;
-    struct nvmf_gpu_buddy_desc data_buddy;
+    struct gnor_gpu_buddy_desc data_buddy;
 
     /**
      * Optional table of external, pre-registered GPU buffers.
      *
      * Each entry describes a GPU memory region that has already been
      * registered for RDMA by user code (e.g. via DOCA or Verbs). GPU
-     * kernels can register these buffers with libnvmf at runtime and
+     * kernels can register these buffers with libgnor at runtime and
      * obtain a small integer handle which is later used for I/O without
      * scanning the table.
      */
-    struct nvmf_gpu_ext_buf_desc *ext_bufs; /**< Device pointer to ext buffer table (size = ext_buf_cap). */
+    struct gnor_gpu_ext_buf_desc *ext_bufs; /**< Device pointer to ext buffer table (size = ext_buf_cap). */
     uint32_t ext_buf_cap;                   /**< Number of entries in ext_bufs table. */
 
     uint32_t qsize;        /**< Queue depth; num elements in buf_arrs */
@@ -162,16 +162,16 @@ struct nvmf_gpu_channel_desc {
     uint32_t *ns_map_nsid; /**< Device array of discovered NSIDs; unknown NSID must be rejected. */
     uint32_t *ns_map_lba_size; /**< Device array of per-NS LBA sizes in bytes */
 
-    struct nvmf_gpu_channel_req_desc req_state;   /**< Request binding: slot -> (cid, cb, opaque) */
-    struct nvmf_gpu_channel_slot_desc slot_ring;  /**< Slot ring: head/tail for allocate and consume */
-    struct nvmf_gpu_channel_poll_desc poll_state; /**< CQ polling indices */
+    struct gnor_gpu_channel_req_desc req_state;   /**< Request binding: slot -> (cid, cb, opaque) */
+    struct gnor_gpu_channel_slot_desc slot_ring;  /**< Slot ring: head/tail for allocate and consume */
+    struct gnor_gpu_channel_poll_desc poll_state; /**< CQ polling indices */
 
     /** Connect: params from host; dedicated capsule buffer for GPU to build and send */
-    struct nvmf_gpu_connect_params connect_params;
-    struct doca_gpu_buf_arr *connect_capsule_buf_arr; /**< NVMF_CONNECT_CAPSULE_SIZE bytes */
+    struct gnor_gpu_connect_params connect_params;
+    struct doca_gpu_buf_arr *connect_capsule_buf_arr; /**< GNOR_CONNECT_CAPSULE_SIZE bytes */
 
     /**
-     * Optional fine-grained poll timing (device pointers). When non-NULL, nvmf_gpu_poll_and_dispatch
+     * Optional fine-grained poll timing (device pointers). When non-NULL, gnor_gpu_poll_and_dispatch
      * accumulates GPU cycles: doca = get_recv + recv_wait_all; loop = for-loop; commit = recv_commit_strong.
      * Sub-breakdown (when non-NULL): doca → get_recv / wait_all; loop → buf / dispatch / recv_strong (per completion).
      */
@@ -204,18 +204,18 @@ struct nvmf_gpu_channel_desc {
  *
  * Populates the device-side descriptor (gpu_rdma, buf_arrs, data_buddy,
  * req/slot/poll state) from the host channel. The channel must be created
- * with nvmf_channel_create_gpu(). Copy the returned descriptor to GPU
+ * with gnor_channel_create_gpu(). Copy the returned descriptor to GPU
  * memory for use in kernels.
  *
  * @param ch Channel handle.
  * @param desc_out Pointer to the structure to be filled.
  * @return 0 on success, negative errno on failure.
  */
-int nvmf_gpu_get_channel_desc(nvmf_channel_t ch, struct nvmf_gpu_channel_desc *desc_out);
+int gnor_gpu_get_channel_desc(gnor_channel_t ch, struct gnor_gpu_channel_desc *desc_out);
 
 #ifdef __CUDACC__
 /** GPU Connect kernel: builds capsule from params, uses slot 0, same flow as IO. */
-extern __global__ void nvmf_gpu_nvmf_io_qp_connect_kernel(struct nvmf_gpu_channel_desc *ctx,
+extern __global__ void gnor_gpu_io_qp_connect_kernel(struct gnor_gpu_channel_desc *ctx,
                                                      volatile uint32_t *flag);
 #endif
 
@@ -233,20 +233,20 @@ extern __global__ void nvmf_gpu_nvmf_io_qp_connect_kernel(struct nvmf_gpu_channe
  *
  * Represents the NVMe command structure sent over the wire.
  */
-struct nvmf_gpu_command_capsule {
+struct gnor_gpu_command_capsule {
     uint8_t data[64];
 };
 
-/** Flag for nvmf_gpu_ext_buf_desc::flags indicating entry is in use. */
-#define NVMF_GPU_EXT_BUF_IN_USE 0x1U
+/** Flag for gnor_gpu_ext_buf_desc::flags indicating entry is in use. */
+#define GNOR_GPU_EXT_BUF_IN_USE 0x1U
 
 /** Invalid external buffer handle for APIs that take an optional handle. */
-#define NVMF_GPU_EXT_BUF_INVALID_HANDLE (-1)
+#define GNOR_GPU_EXT_BUF_INVALID_HANDLE (-1)
 
 /** Default capacity for per-channel external GPU buffer table. */
-#define NVMF_GPU_EXT_BUF_DEFAULT_CAP 128U
-#define NVMF_GPU_MAX_CID_ENTRIES 65536U
-#define NVMF_GPU_MAX_CID_ENTRIE NVMF_GPU_MAX_CID_ENTRIES
+#define GNOR_GPU_EXT_BUF_DEFAULT_CAP 128U
+#define GNOR_GPU_MAX_CID_ENTRIES 65536U
+#define GNOR_GPU_MAX_CID_ENTRIE GNOR_GPU_MAX_CID_ENTRIES
 
 /**
  * @brief Per-I/O options for GPU NVM read/write.
@@ -259,7 +259,7 @@ struct nvmf_gpu_command_capsule {
  * - When opts is NULL, or opts->ext_handles is NULL, or opts->num_ext_handles <= 0:
  *   all buffers are expected to come from ctx->data_buddy and must pass existing
  *   buddy-alignment/range checks.
- * - For single-buffer I/O (nvmf_gpu_read/write and their async variants):
+ * - For single-buffer I/O (gnor_gpu_read/write and their async variants):
  *   if opts->ext_handles is non-NULL and opts->num_ext_handles >= 1, the I/O
  *   uses ext_handles[0] as the external buffer handle, and (buf,count) must be
  *   fully contained within that external region.
@@ -270,14 +270,14 @@ struct nvmf_gpu_command_capsule {
  *       iov must be fully contained within the corresponding external region.
  *   If any of these conditions are not met, the call fails with an error.
  */
-struct nvmf_gpu_io_opts {
+struct gnor_gpu_io_opts {
     const int *ext_handles; /**< Per-buffer / per-iov external handles; NULL or num_ext_handles <= 0 uses buddy allocator. */
     int num_ext_handles;    /**< Number of handles in ext_handles; single-buffer I/O uses ext_handles[0]. */
     /**
      * Flags controlling submit/commit behavior for async I/O.
      *
      * Default (flags == 0): async APIs commit immediately (backward compatible).
-     * When NVMF_GPU_IO_F_DEFER_COMMIT is set: async APIs only enqueue SEND/WQE and
+     * When GNOR_GPU_IO_F_DEFER_COMMIT is set: async APIs only enqueue SEND/WQE and
      * leave COMMIT to the caller (must be a single thread per DOCA constraints).
      */
     uint32_t flags;
@@ -291,7 +291,7 @@ struct nvmf_gpu_io_opts {
 };
 
 /** Async I/O option flag: do not auto-commit inside async submit APIs. */
-#define NVMF_GPU_IO_F_DEFER_COMMIT 0x1U
+#define GNOR_GPU_IO_F_DEFER_COMMIT 0x1U
 
 /**
  * @brief Submit a synchronous NVM Read from GPU.
@@ -311,13 +311,13 @@ struct nvmf_gpu_io_opts {
  * @param opts Optional per-I/O options (may be NULL).
  * @return 0 on success, non-zero on failure.
  */
-extern __device__ int nvmf_gpu_read(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ int gnor_gpu_read(
+    struct gnor_gpu_channel_desc *ctx,
     unsigned int nsid,
     void *buf,
     unsigned long count,
     unsigned long offset,
-    const struct nvmf_gpu_io_opts *opts);
+    const struct gnor_gpu_io_opts *opts);
 
 /**
  * @brief Submit a synchronous NVM Write from GPU.
@@ -337,13 +337,13 @@ extern __device__ int nvmf_gpu_read(
  * @param opts Optional per-I/O options (may be NULL).
  * @return 0 on success, non-zero on failure.
  */
-extern __device__ int nvmf_gpu_write(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ int gnor_gpu_write(
+    struct gnor_gpu_channel_desc *ctx,
     unsigned int nsid,
     void *buf,
     unsigned long count,
     unsigned long offset,
-    const struct nvmf_gpu_io_opts *opts);
+    const struct gnor_gpu_io_opts *opts);
 
 /**
  * @brief Submit an asynchronous single-buffer NVM Read from GPU.
@@ -365,13 +365,13 @@ extern __device__ int nvmf_gpu_write(
  * @param opaque Opaque user pointer passed to the callback.
  * @return Request handle on success; NULL on failure.
  */
-extern __device__ struct nvmf_gpu_req *nvmf_gpu_read_async(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ struct gnor_gpu_req *gnor_gpu_read_async(
+    struct gnor_gpu_channel_desc *ctx,
     uint32_t nsid,
     void *buf,
     unsigned long count,
     unsigned long offset,
-    const struct nvmf_gpu_io_opts *opts,
+    const struct gnor_gpu_io_opts *opts,
     void (*cb)(unsigned short status, void *opaque),
     void *opaque);
 
@@ -395,20 +395,20 @@ extern __device__ struct nvmf_gpu_req *nvmf_gpu_read_async(
  * @param opaque Opaque user pointer passed to the callback.
  * @return Request handle on success; NULL on failure.
  */
-extern __device__ struct nvmf_gpu_req *nvmf_gpu_write_async(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ struct gnor_gpu_req *gnor_gpu_write_async(
+    struct gnor_gpu_channel_desc *ctx,
     uint32_t nsid,
     void *buf,
     unsigned long count,
     unsigned long offset,
-    const struct nvmf_gpu_io_opts *opts,
+    const struct gnor_gpu_io_opts *opts,
     void (*cb)(unsigned short status, void *opaque),
     void *opaque);
 
 /**
  * @brief Submit a synchronous NVM Read with Scatter-Gather List from GPU.
  *
- * Semantics are the same as nvmf_gpu_readv_async().
+ * Semantics are the same as gnor_gpu_readv_async().
  *
  * @param ctx GPU context.
  * @param nsid Namespace ID.
@@ -418,18 +418,18 @@ extern __device__ struct nvmf_gpu_req *nvmf_gpu_write_async(
  * @param opts Optional per-I/O options (may be NULL).
  * @return 0 on success, non-zero on failure.
  */
- extern __device__ int nvmf_gpu_readv(
-    struct nvmf_gpu_channel_desc *ctx,
+ extern __device__ int gnor_gpu_readv(
+    struct gnor_gpu_channel_desc *ctx,
     uint32_t nsid,
     struct iovec *iovs,
     int iovcnt,
     unsigned long offset,
-    const struct nvmf_gpu_io_opts *opts);
+    const struct gnor_gpu_io_opts *opts);
 
  /**
  * @brief Submit a synchronous NVM Write with Scatter-Gather List from GPU.
  *
- * Semantics are the same as nvmf_gpu_writev_async().
+ * Semantics are the same as gnor_gpu_writev_async().
  *
  * @param ctx GPU context.
  * @param nsid Namespace ID.
@@ -439,13 +439,13 @@ extern __device__ struct nvmf_gpu_req *nvmf_gpu_write_async(
  * @param opts Optional per-I/O options (may be NULL).
  * @return 0 on success, non-zero on failure.
  */
- extern __device__ int nvmf_gpu_writev(
-    struct nvmf_gpu_channel_desc *ctx,
+ extern __device__ int gnor_gpu_writev(
+    struct gnor_gpu_channel_desc *ctx,
     uint32_t nsid,
     struct iovec *iovs,
     int iovcnt,
     unsigned long offset,
-    const struct nvmf_gpu_io_opts *opts);
+    const struct gnor_gpu_io_opts *opts);
 
 /**
  * @brief Submit an asynchronous NVM Read with Scatter-Gather List from GPU.
@@ -464,13 +464,13 @@ extern __device__ struct nvmf_gpu_req *nvmf_gpu_write_async(
  * @param opts Optional per-I/O options (may be NULL).
  * @return Request handle on success; NULL on failure.
  */
-extern __device__ struct nvmf_gpu_req *nvmf_gpu_readv_async(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ struct gnor_gpu_req *gnor_gpu_readv_async(
+    struct gnor_gpu_channel_desc *ctx,
     uint32_t nsid,
     struct iovec *iovs,
     int iovcnt,
     unsigned long offset,
-    const struct nvmf_gpu_io_opts *opts,
+    const struct gnor_gpu_io_opts *opts,
     void (*cb)(unsigned short status, void *opaque),
     void *opaque);
 
@@ -479,7 +479,7 @@ extern __device__ struct nvmf_gpu_req *nvmf_gpu_readv_async(
 /**
  * @brief Submit an asynchronous NVM Write with Scatter-Gather List from GPU.
  *
- * Semantics are the same as nvmf_gpu_readv_async(), but for WRITE.
+ * Semantics are the same as gnor_gpu_readv_async(), but for WRITE.
  *
  * @param ctx GPU context.
  * @param nsid Namespace ID.
@@ -489,13 +489,13 @@ extern __device__ struct nvmf_gpu_req *nvmf_gpu_readv_async(
  * @param opts Optional per-I/O options (may be NULL).
  * @return Request handle on success; NULL on failure.
  */
-extern __device__ struct nvmf_gpu_req *nvmf_gpu_writev_async(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ struct gnor_gpu_req *gnor_gpu_writev_async(
+    struct gnor_gpu_channel_desc *ctx,
     uint32_t nsid,
     struct iovec *iovs,
     int iovcnt,
     unsigned long offset,
-    const struct nvmf_gpu_io_opts *opts,
+    const struct gnor_gpu_io_opts *opts,
     void (*cb)(unsigned short status, void *opaque),
     void *opaque);
 
@@ -512,7 +512,7 @@ extern __device__ struct nvmf_gpu_req *nvmf_gpu_writev_async(
  * @param max_iov Maximum number of entries in @p iovs.
  * @return Number of iovs on success (>0); negative errno on error.
  */
-extern __device__ int nvmf_gpu_channel_mem_alloc(struct nvmf_gpu_channel_desc *ctx,
+extern __device__ int gnor_gpu_channel_mem_alloc(struct gnor_gpu_channel_desc *ctx,
                                                  uint32_t size,
                                                  struct iovec *iovs,
                                                  uint32_t max_iov);
@@ -521,13 +521,13 @@ extern __device__ int nvmf_gpu_channel_mem_alloc(struct nvmf_gpu_channel_desc *c
  * @brief Free GPU channel memory previously allocated for NVMe-oF I/O.
  *
  * Releases a list of iovecs back to the channel's internal buddy allocator. The
- * iovecs must come from a prior successful call to nvmf_gpu_channel_mem_alloc.
+ * iovecs must come from a prior successful call to gnor_gpu_channel_mem_alloc.
  *
  * @param ctx    GPU channel descriptor.
  * @param iovs   Array of iov entries to free.
  * @param iovcnt Number of entries in @p iovs.
  */
-extern __device__ void nvmf_gpu_channel_mem_free(struct nvmf_gpu_channel_desc *ctx,
+extern __device__ void gnor_gpu_channel_mem_free(struct gnor_gpu_channel_desc *ctx,
                                                  struct iovec *iovs,
                                                  uint32_t iovcnt);
 
@@ -546,8 +546,8 @@ extern __device__ void nvmf_gpu_channel_mem_free(struct nvmf_gpu_channel_desc *c
  * @param handle_out Output: handle index into ctx->ext_bufs on success.
  * @return 0 on success, negative errno on failure.
  */
-extern __device__ int nvmf_gpu_register_ext_buf(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ int gnor_gpu_register_ext_buf(
+    struct gnor_gpu_channel_desc *ctx,
     void *base,
     uint64_t len,
     uint32_t rkey,
@@ -564,38 +564,38 @@ extern __device__ int nvmf_gpu_register_ext_buf(
  * @param handle External buffer handle previously returned by register.
  * @return 0 on success, negative errno on failure.
  */
-extern __device__ int nvmf_gpu_unregister_ext_buf(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ int gnor_gpu_unregister_ext_buf(
+    struct gnor_gpu_channel_desc *ctx,
     uint32_t handle);
 
 /** Status passed to async callback when completion cid does not match request (consistency anomaly). */
-#define NVMF_GPU_STATUS_CID_MISMATCH 0xFFFE  /**< completion cid does not match request (consistency check) */
-#define NVMF_GPU_STATUS_STALE_CQE    0xFFFD
+#define GNOR_GPU_STATUS_CID_MISMATCH 0xFFFE  /**< completion cid does not match request (consistency check) */
+#define GNOR_GPU_STATUS_STALE_CQE    0xFFFD
 
 /**
  * @brief Poll for completion and dispatch the async callback on the GPU.
  *
  * Resolves each completion via comp->command_id (cid = slot). Validates cid matches request.
- * On cid mismatch, invokes callback with NVMF_GPU_STATUS_CID_MISMATCH
+ * On cid mismatch, invokes callback with GNOR_GPU_STATUS_CID_MISMATCH
  * and returns -EPROTO.
  *
  * @param ctx GPU context.
  * @param cons_index Pointer to the consumer index (updated on success).
  * @return 0 on success, -EBUSY if no completion, -EPROTO on cid mismatch, negative errno otherwise.
  */
-extern __device__ int nvmf_gpu_poll_and_dispatch(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ int gnor_gpu_poll_and_dispatch(
+    struct gnor_gpu_channel_desc *ctx,
     uint64_t *cons_index);
-extern __device__ int nvmf_gpu_force_complete_if_unbound(
-    struct nvmf_gpu_channel_desc *ctx,
+extern __device__ int gnor_gpu_force_complete_if_unbound(
+    struct gnor_gpu_channel_desc *ctx,
     uint16_t cid,
     uint16_t status);
 
 /**
  * @brief Parallel poll state (e.g. in __shared__ memory).
- * Used with nvmf_gpu_poll_begin / nvmf_gpu_poll_dispatch_one / nvmf_gpu_poll_commit.
+ * Used with gnor_gpu_poll_begin / gnor_gpu_poll_dispatch_one / gnor_gpu_poll_commit.
  */
-struct nvmf_gpu_poll_parallel_state {
+struct gnor_gpu_poll_parallel_state {
     uint32_t num_ops;
     uint32_t h0;
     uint32_t reposted;
@@ -606,40 +606,40 @@ struct nvmf_gpu_poll_parallel_state {
 
 /**
  * @brief Poll for completions (thread 0 only). Fills parallel state for dispatch.
- * Call __syncthreads() after, then have all threads call nvmf_gpu_poll_dispatch_one for their indices.
+ * Call __syncthreads() after, then have all threads call gnor_gpu_poll_dispatch_one for their indices.
  *
  * @param ctx GPU context.
  * @param state Parallel state (e.g. __shared__); written by this call.
  * @return 0 if num_ops > 0, -EBUSY if no completion, negative errno otherwise.
  */
-extern __device__ int nvmf_gpu_poll_begin(
-    struct nvmf_gpu_channel_desc *ctx,
-    struct nvmf_gpu_poll_parallel_state *state);
+extern __device__ int gnor_gpu_poll_begin(
+    struct gnor_gpu_channel_desc *ctx,
+    struct gnor_gpu_poll_parallel_state *state);
 
 /**
  * @brief Process one completion (any thread). Call for i = thread_idx, thread_idx + block_dim, ...
- * Must be preceded by nvmf_gpu_poll_begin and __syncthreads(); followed by __syncthreads() and nvmf_gpu_poll_commit (thread 0).
+ * Must be preceded by gnor_gpu_poll_begin and __syncthreads(); followed by __syncthreads() and gnor_gpu_poll_commit (thread 0).
  *
  * @param ctx GPU context.
- * @param state Same state filled by nvmf_gpu_poll_begin.
+ * @param state Same state filled by gnor_gpu_poll_begin.
  * @param i Completion index in [0, state->num_ops).
  */
-extern __device__ void nvmf_gpu_poll_dispatch_one(
-    struct nvmf_gpu_channel_desc *ctx,
-    struct nvmf_gpu_poll_parallel_state *state,
+extern __device__ void gnor_gpu_poll_dispatch_one(
+    struct gnor_gpu_channel_desc *ctx,
+    struct gnor_gpu_poll_parallel_state *state,
     uint32_t i);
 
 /**
  * @brief Commit recv batch (thread 0 only). DOCA requires a single thread for recv_commit_strong.
- * Call after all threads have finished nvmf_gpu_poll_dispatch_one and __syncthreads().
+ * Call after all threads have finished gnor_gpu_poll_dispatch_one and __syncthreads().
  *
  * @param ctx GPU context.
- * @param state Same state from nvmf_gpu_poll_begin.
+ * @param state Same state from gnor_gpu_poll_begin.
  * @return 0 on success, -EPROTO if proto_mismatch was set, negative errno otherwise.
  */
-extern __device__ int nvmf_gpu_poll_commit(
-    struct nvmf_gpu_channel_desc *ctx,
-    struct nvmf_gpu_poll_parallel_state *state);
+extern __device__ int gnor_gpu_poll_commit(
+    struct gnor_gpu_channel_desc *ctx,
+    struct gnor_gpu_poll_parallel_state *state);
 
 /**
  * @brief Commit pending async sends on a GPU channel.
@@ -648,12 +648,12 @@ extern __device__ int nvmf_gpu_poll_commit(
  * matching DOCA GPUNetIO constraints for commit_* APIs.
  *
  * Intended usage for Phase 1+:
- * - Many threads call *_async() with opts->flags |= NVMF_GPU_IO_F_DEFER_COMMIT.
- * - One thread calls nvmf_gpu_channel_io_commit() once after the submits.
+ * - Many threads call *_async() with opts->flags |= GNOR_GPU_IO_F_DEFER_COMMIT.
+ * - One thread calls gnor_gpu_channel_io_commit() once after the submits.
  *
  * @param ctx GPU context.
  * @return 0 on success, negative errno on failure.
  */
-extern __device__ int nvmf_gpu_channel_io_commit(struct nvmf_gpu_channel_desc *ctx);
+extern __device__ int gnor_gpu_channel_io_commit(struct gnor_gpu_channel_desc *ctx);
 
-#endif /* _LIBNVMF_GPU_CUH_ */
+#endif /* _LIBGNOR_GPU_CUH_ */

@@ -1,6 +1,6 @@
 /* Shared queue lifecycle, host event loop and request scheduling. */
 
-#include "internal/nvmf-private.h"
+#include "internal/gnor-private.h"
 #include "internal/utils.h"
 #include "internal/log.h"
 
@@ -12,17 +12,17 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
-__u16 nvmf_queue_req_get_tag(struct nvmf_request *req)
+__u16 gnor_queue_req_get_tag(struct gnor_request *req)
 {
-    struct nvmf_queue *queue = req->queue;
+    struct gnor_queue *queue = req->queue;
     __u16 index = slab_index(queue->slab_req, req);
 
-    return queue->qid * NVMF_MAX_QUEUE_SIZE + index;
+    return queue->qid * GNOR_MAX_QUEUE_SIZE + index;
 }
 
-struct nvmf_request *nvmf_queue_req_by_tag(struct nvmf_queue *queue, __u16 tag)
+struct gnor_request *gnor_queue_req_by_tag(struct gnor_queue *queue, __u16 tag)
 {
-    struct nvmf_request *req = NULL;
+    struct gnor_request *req = NULL;
 
     list_for_each_entry (req, &queue->inflight, node) {
         if (req->tag == tag) {
@@ -33,7 +33,7 @@ struct nvmf_request *nvmf_queue_req_by_tag(struct nvmf_queue *queue, __u16 tag)
     return NULL;
 }
 
-static inline void nvmf_queue_kick(struct nvmf_queue *queue)
+static inline void gnor_queue_kick(struct gnor_queue *queue)
 {
     uint64_t u = 1;
 
@@ -42,7 +42,7 @@ static inline void nvmf_queue_kick(struct nvmf_queue *queue)
     }
 
     /* kick queue thread if running in idle state */
-    if (nvmf_queue_state_get(queue) == QUEUE_STATE_RUNNING) {
+    if (gnor_queue_state_get(queue) == QUEUE_STATE_RUNNING) {
         return;
     }
 
@@ -51,32 +51,32 @@ static inline void nvmf_queue_kick(struct nvmf_queue *queue)
     }
 }
 
-int nvmf_queue_req(struct nvmf_queue *queue, struct nvmf_request *req)
+int gnor_queue_req(struct gnor_queue *queue, struct gnor_request *req)
 {
     bool queued = !!llist_add(&req->llist, &queue->queueing);
 
-    nvmf_request_set_lat(req, REQ_QUEUED);
+    gnor_request_set_lat(req, REQ_QUEUED);
     if (queued) {
         return 0;
     }
 
-    nvmf_queue_kick(queue);
+    gnor_queue_kick(queue);
 
     return 0;
 }
 
-struct nvmf_request *nvmf_queue_grab_req(struct nvmf_queue *queue)
+struct gnor_request *gnor_queue_grab_req(struct gnor_queue *queue)
 {
     struct llist_node *node;
-    struct nvmf_request *req;
+    struct gnor_request *req;
 
 retry:
     if (queue->pending) {
         node = queue->pending;
         queue->pending = llist_next(queue->pending);
         llist_node_init(node);
-        req = container_of(node, struct nvmf_request, llist);
-        nvmf_request_set_lat(req, REQ_GRABED);
+        req = container_of(node, struct gnor_request, llist);
+        gnor_request_set_lat(req, REQ_GRABED);
         return req;
     }
 
@@ -89,10 +89,10 @@ retry:
     return NULL;
 }
 
-static int nvmf_queue_handle_event(struct nvmf_queue *queue, short event)
+static int gnor_queue_handle_event(struct gnor_queue *queue, short event)
 {
     struct llist_node *works;
-    struct nvmf_queue_work *work, *tmp;
+    struct gnor_queue_work *work, *tmp;
     uint64_t u = 0;
 
     log_trace();
@@ -112,20 +112,20 @@ static int nvmf_queue_handle_event(struct nvmf_queue *queue, short event)
     return 0;
 }
 
-static int nvmf_queue_handle_io(struct nvmf_queue *queue, short revents)
+static int gnor_queue_handle_io(struct gnor_queue *queue, short revents)
 {
     return queue->ctrl->transport_ops->ctrl_process_queue(queue, revents);
 }
 
-int nvmf_queue_timer_new(struct nvmf_queue *queue,
-                         void (*func)(struct nvmf_queue_timer *timer, void *arg), void *arg,
+int gnor_queue_timer_new(struct gnor_queue *queue,
+                         void (*func)(struct gnor_queue_timer *timer, void *arg), void *arg,
                          uint64_t timeout_ms)
 {
-    uint64_t now = nvmf_now_ms();
-    struct nvmf_queue_timer *timer;
+    uint64_t now = gnor_now_ms();
+    struct gnor_queue_timer *timer;
 
     log_trace();
-    timer = (struct nvmf_queue_timer *)nvmf_calloc(1, sizeof(*timer));
+    timer = (struct gnor_queue_timer *)gnor_calloc(1, sizeof(*timer));
     assert(timer);
 
     timer->func = func;
@@ -137,17 +137,17 @@ int nvmf_queue_timer_new(struct nvmf_queue *queue,
     return 0;
 }
 
-void nvmf_queue_timer_mod(struct nvmf_queue_timer *timer, uint64_t timeout_ms)
+void gnor_queue_timer_mod(struct gnor_queue_timer *timer, uint64_t timeout_ms)
 {
-    uint64_t now = nvmf_now_ms();
+    uint64_t now = gnor_now_ms();
 
     timer->expired = now + timeout_ms;
 }
 
-static void nvmf_queue_handle_timer(struct nvmf_queue *queue)
+static void gnor_queue_handle_timer(struct gnor_queue *queue)
 {
-    struct nvmf_queue_timer *timer, *tmp;
-    uint64_t now = nvmf_now_ms();
+    struct gnor_queue_timer *timer, *tmp;
+    uint64_t now = gnor_now_ms();
 
     log_trace();
     list_for_each_entry_safe (timer, tmp, &queue->timers, node) {
@@ -159,29 +159,29 @@ static void nvmf_queue_handle_timer(struct nvmf_queue *queue)
 
         if (now >= timer->expired) {
             list_del(&timer->node);
-            nvmf_free(timer);
+            gnor_free(timer);
         }
     }
 }
 
-static void nvmf_queue_clear_timer(struct nvmf_queue *queue)
+static void gnor_queue_clear_timer(struct gnor_queue *queue)
 {
-    struct nvmf_queue_timer *timer, *tmp;
+    struct gnor_queue_timer *timer, *tmp;
 
     log_trace();
     list_for_each_entry_safe (timer, tmp, &queue->timers, node) {
         list_del(&timer->node);
-        nvmf_free(timer);
+        gnor_free(timer);
     }
 }
 
-int nvmf_queue_set_error(void *arg)
+int gnor_queue_set_error(void *arg)
 {
-    struct nvmf_queue *queue = (struct nvmf_queue *)arg;
-    struct nvmf_pfd *pfd, *tmp;
+    struct gnor_queue *queue = (struct gnor_queue *)arg;
+    struct gnor_pfd *pfd, *tmp;
 
     log_debug("queue[%d]set error state\n", queue->qid);
-    nvmf_queue_state_set(queue, QUEUE_STATE_ERROR);
+    gnor_queue_state_set(queue, QUEUE_STATE_ERROR);
 
     /* clear all pfds, re-set control event */
     list_for_each_entry_safe (pfd, tmp, &queue->pfds, node) {
@@ -191,15 +191,15 @@ int nvmf_queue_set_error(void *arg)
 
         log_debug("queue[%d]remove pfd fd[%d]\n", queue->qid, pfd->pfd.fd);
         list_del(&pfd->node);
-        nvmf_free(pfd);
+        gnor_free(pfd);
     }
 
     return 0;
 }
 
-void nvmf_queue_retransfer_save(struct nvmf_queue *queue)
+void gnor_queue_retransfer_save(struct gnor_queue *queue)
 {
-    struct nvmf_request *req, *tmp;
+    struct gnor_request *req, *tmp;
 
     log_debug("queue[%d]save request, nr_inflight %d\n", queue->qid, queue->nr_inflight);
     list_for_each_entry_safe (req, tmp, &queue->inflight, node) {
@@ -208,15 +208,15 @@ void nvmf_queue_retransfer_save(struct nvmf_queue *queue)
         req->tag = 0;
     }
 
-    while ((req = nvmf_queue_grab_req(queue)) != NULL) {
+    while ((req = gnor_queue_grab_req(queue)) != NULL) {
         list_add_tail(&req->node, &queue->retransfer);
         req->tag = 0;
     }
 }
 
-void nvmf_queue_retransfer_restore(struct nvmf_queue *queue)
+void gnor_queue_retransfer_restore(struct gnor_queue *queue)
 {
-    struct nvmf_request *req, *tmp;
+    struct gnor_request *req, *tmp;
 
     log_debug("queue[%d]restore request, nr_inflight %d\n", queue->qid, queue->nr_inflight);
     list_for_each_entry_safe (req, tmp, &queue->retransfer, node) {
@@ -225,7 +225,7 @@ void nvmf_queue_retransfer_restore(struct nvmf_queue *queue)
     }
 }
 
-int nvmf_queue_init(struct nvmf_queue *queue, struct nvmf_ctrl *ctrl, unsigned int qid)
+int gnor_queue_init(struct gnor_queue *queue, struct gnor_ctrl *ctrl, unsigned int qid)
 {
     int efd;
 
@@ -252,13 +252,13 @@ int nvmf_queue_init(struct nvmf_queue *queue, struct nvmf_ctrl *ctrl, unsigned i
 
     /* start kato timer on admin queue */
     if (qid == 0) {
-        nvmf_admin_queue_init(queue);
+        gnor_admin_queue_init(queue);
     }
 
     return 0;
 }
 
-int nvmf_queue_release(struct nvmf_queue *queue)
+int gnor_queue_release(struct gnor_queue *queue)
 {
     if (queue->thread_started) {
         pthread_join(queue->thread, NULL);
@@ -269,15 +269,15 @@ int nvmf_queue_release(struct nvmf_queue *queue)
     return 0;
 }
 
-static void nvmf_queue_thread_setname(struct nvmf_queue *queue)
+static void gnor_queue_thread_setname(struct gnor_queue *queue)
 {
-    struct nvmf_ctrl *ctrl = queue->ctrl;
+    struct gnor_ctrl *ctrl = queue->ctrl;
     char name[16] = {0};
     int len, offset = 0;
 
     /*
      * set thread name
-     * nvmf-SHORTNQN[last 7 bytes of NQN]-QID[2 bytes]
+     * gnor-SHORTNQN[last 7 bytes of NQN]-QID[2 bytes]
      */
 #define SHORTNQNLEN 7
     len = strlen(ctrl->opts->trnqn);
@@ -285,34 +285,34 @@ static void nvmf_queue_thread_setname(struct nvmf_queue *queue)
         offset = len - SHORTNQNLEN;
     }
 
-    snprintf(name, sizeof(name) - 1, "nvmf-%7s-%d", ctrl->opts->trnqn + offset, queue->qid);
+    snprintf(name, sizeof(name) - 1, "gnor-%7s-%d", ctrl->opts->trnqn + offset, queue->qid);
     pthread_setname_np(pthread_self(), name);
 }
 
-int nvmf_queue_teardown(struct nvmf_queue *queue)
+int gnor_queue_teardown(struct gnor_queue *queue)
 {
     /* stop IO firstly */
     queue->ctrl->transport_ops->release_queue(queue);
 
-    nvmf_queue_clear_timer(queue);
+    gnor_queue_clear_timer(queue);
     queue->should_stop = true;
 
     return 0;
 }
 
-int nvmf_queue_restart(struct nvmf_queue *queue)
+int gnor_queue_restart(struct gnor_queue *queue)
 {
     queue->should_stop = false;
-    nvmf_queue_state_set(queue, QUEUE_STATE_UNINITIALIZED);
+    gnor_queue_state_set(queue, QUEUE_STATE_UNINITIALIZED);
 
     return queue->ctrl->transport_ops->restart_queue(queue);
 }
 
-int nvmf_queue_set_event(struct nvmf_queue *queue, int fd,
-                         int (*pollin_cb)(struct nvmf_queue *queue, short event),
-                         int (*pollout_cb)(struct nvmf_queue *queue, short event))
+int gnor_queue_set_event(struct gnor_queue *queue, int fd,
+                         int (*pollin_cb)(struct gnor_queue *queue, short event),
+                         int (*pollout_cb)(struct gnor_queue *queue, short event))
 {
-    struct nvmf_pfd *pfd;
+    struct gnor_pfd *pfd;
     short events = POLLHUP | POLLERR;
     bool set = pollin_cb || pollout_cb;
 
@@ -331,7 +331,7 @@ int nvmf_queue_set_event(struct nvmf_queue *queue, int fd,
             return -ENODEV;
         }
 
-        pfd = nvmf_calloc(1, sizeof(*pfd));
+        pfd = gnor_calloc(1, sizeof(*pfd));
         pfd->pfd.fd = fd;
         pfd->pfd.events = events;
         pfd->pfd.revents = 0;
@@ -342,7 +342,7 @@ int nvmf_queue_set_event(struct nvmf_queue *queue, int fd,
     } else {
         if (!set) {
             list_del(&pfd->node);
-            nvmf_free(pfd);
+            gnor_free(pfd);
 
             return 0;
         }
@@ -356,24 +356,24 @@ int nvmf_queue_set_event(struct nvmf_queue *queue, int fd,
     return 0;
 }
 
-static bool nvmf_queue_should_stop(struct nvmf_queue *queue)
+static bool gnor_queue_should_stop(struct gnor_queue *queue)
 {
     return queue->should_stop;
 }
 
-static void nvmf_queue_pollfds(struct nvmf_queue *queue)
+static void gnor_queue_pollfds(struct gnor_queue *queue)
 {
-    struct nvmf_pfd *pfd;
+    struct gnor_pfd *pfd;
     struct pollfd pfds[PFDMAX], *dstpfd;
-    struct nvmf_ctrl *ctrl = queue->ctrl;
+    struct gnor_ctrl *ctrl = queue->ctrl;
     int timeout_ms = (int)ctrl->opts->queue_poll_timeout_ms;
     int ret, i, nr_pfds;
 
     log_trace();
 
     /* try to send all pending requests */
-    if (!nvmf_queue_is_idle(queue)) {
-        nvmf_queue_handle_io(queue, POLLOUT);
+    if (!gnor_queue_is_idle(queue)) {
+        gnor_queue_handle_io(queue, POLLOUT);
     }
     if (ctrl->opts->rdma_busy_poll && timeout_ms > 0) {
         timeout_ms = 0;
@@ -389,24 +389,24 @@ static void nvmf_queue_pollfds(struct nvmf_queue *queue)
         *dstpfd = pfd->pfd;
     }
 
-    nvmf_queue_state_set(queue, QUEUE_STATE_IDLE);
+    gnor_queue_state_set(queue, QUEUE_STATE_IDLE);
     ret = poll(pfds, nr_pfds, timeout_ms);
     if (ret < 0) {
         assert(errno == EINTR);
         log_error("queue[%d] poll error: %m", queue->qid);
-        nvmf_queue_state_set(queue, QUEUE_STATE_RUNNING);
-        nvmf_queue_handle_timer(queue);
+        gnor_queue_state_set(queue, QUEUE_STATE_RUNNING);
+        gnor_queue_handle_timer(queue);
         return;
     }
 
     /* let's run! */
-    nvmf_queue_state_set(queue, QUEUE_STATE_RUNNING);
+    gnor_queue_state_set(queue, QUEUE_STATE_RUNNING);
 
     for (i = 0; i < nr_pfds; i++) {
         dstpfd = &pfds[i];
 
         if ((dstpfd->revents & POLLHUP) || (dstpfd->revents & POLLERR)) {
-            nvmf_queue_set_error(queue);
+            gnor_queue_set_error(queue);
             break;
         }
 
@@ -421,7 +421,7 @@ static void nvmf_queue_pollfds(struct nvmf_queue *queue)
             pfd->pollin_cb(queue, POLLIN);
         }
 
-        if (unlikely(nvmf_queue_should_stop(queue))) {
+        if (unlikely(gnor_queue_should_stop(queue))) {
             break;
         }
 
@@ -429,24 +429,24 @@ static void nvmf_queue_pollfds(struct nvmf_queue *queue)
             pfd->pollout_cb(queue, POLLOUT);
         }
 
-        if (unlikely(nvmf_queue_state_get(queue) == QUEUE_STATE_ERROR)) {
+        if (unlikely(gnor_queue_state_get(queue) == QUEUE_STATE_ERROR)) {
             break;
         }
     }
 
-    nvmf_queue_handle_timer(queue);
+    gnor_queue_handle_timer(queue);
 }
 
 /* sync API, this API can be called only from queue thread context */
-int nvmf_queue_do_req(struct nvmf_request *req)
+int gnor_queue_do_req(struct gnor_request *req)
 {
-    struct nvmf_queue *queue = req->queue;
-    unsigned long start = nvmf_now_ms(), now;
+    struct gnor_queue *queue = req->queue;
+    unsigned long start = gnor_now_ms(), now;
     unsigned long timeout = req->timeout;
 
     log_trace();
     while (true) {
-        nvmf_queue_pollfds(queue);
+        gnor_queue_pollfds(queue);
         if (req->done) {
             return 0;
         }
@@ -455,7 +455,7 @@ int nvmf_queue_do_req(struct nvmf_request *req)
             continue;
         }
 
-        now = nvmf_now_ms();
+        now = gnor_now_ms();
         if (now - start < timeout) {
             continue;
         } else {
@@ -467,18 +467,18 @@ int nvmf_queue_do_req(struct nvmf_request *req)
 }
 
 /* sync API, this API can be called only from queue thread context */
-int nvmf_queue_wait_state(struct nvmf_queue *queue, int state, int timeout_ms)
+int gnor_queue_wait_state(struct gnor_queue *queue, int state, int timeout_ms)
 {
-    unsigned long start = nvmf_now_ms(), now;
+    unsigned long start = gnor_now_ms(), now;
 
     log_trace();
     while (true) {
-        nvmf_queue_pollfds(queue);
+        gnor_queue_pollfds(queue);
         if (queue->state == state) {
             return 0;
         }
 
-        now = nvmf_now_ms();
+        now = gnor_now_ms();
         if (now - start < timeout_ms) {
             continue;
         } else {
@@ -489,45 +489,45 @@ int nvmf_queue_wait_state(struct nvmf_queue *queue, int state, int timeout_ms)
     return 0;
 }
 
-static void *nvmf_queue_thread(void *arg)
+static void *gnor_queue_thread(void *arg)
 {
-    struct nvmf_queue *queue = (struct nvmf_queue *)arg;
-    nvmf_queue_thread_setname(queue);
+    struct gnor_queue *queue = (struct gnor_queue *)arg;
+    gnor_queue_thread_setname(queue);
 
     log_trace();
     /* always initilize event controll fd */
-    nvmf_queue_set_event(queue, queue->eventfd, nvmf_queue_handle_event, NULL);
+    gnor_queue_set_event(queue, queue->eventfd, gnor_queue_handle_event, NULL);
 
     do {
-        nvmf_queue_pollfds(queue);
+        gnor_queue_pollfds(queue);
 
         log_trace();
-    } while (!nvmf_queue_should_stop(queue));
+    } while (!gnor_queue_should_stop(queue));
 
     log_debug("queue[%d]dying\n", queue->qid);
-    nvmf_queue_set_event(queue, queue->eventfd, NULL, NULL);
+    gnor_queue_set_event(queue, queue->eventfd, NULL, NULL);
     close(queue->eventfd);
 
     return NULL;
 }
 
-int nvmf_queue_thread_start(struct nvmf_queue *queue)
+int gnor_queue_thread_start(struct gnor_queue *queue)
 {
     int ret;
 
     if (!queue || queue->qid != 0 || queue->gpu_only) {
         return -ENOTSUP;
     }
-    ret = pthread_create(&queue->thread, NULL, nvmf_queue_thread, queue);
+    ret = pthread_create(&queue->thread, NULL, gnor_queue_thread, queue);
     if (ret == 0) {
         queue->thread_started = true;
     }
     return ret;
 }
 
-int nvmf_queue_call_function(struct nvmf_queue *queue, int (*func)(void *arg), void *arg)
+int gnor_queue_call_function(struct gnor_queue *queue, int (*func)(void *arg), void *arg)
 {
-    struct nvmf_queue_work work;
+    struct gnor_queue_work work;
 
     if (!queue->thread_started) {
         return func(arg);
@@ -543,7 +543,7 @@ int nvmf_queue_call_function(struct nvmf_queue *queue, int (*func)(void *arg), v
 
     /* queue a work and try to kick target queue thread */
     llist_add(&work.node, &queue->works);
-    nvmf_queue_kick(queue);
+    gnor_queue_kick(queue);
 
     pthread_mutex_lock(&work.mutex);
     while (!work.done) {

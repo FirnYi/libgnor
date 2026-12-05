@@ -5,7 +5,7 @@
  * - Runtime-based execution (--runtime seconds)
  * - Per-second stats (IOPS, BW) via SIGALRM
  * - seqread, seqwrite, randread, randwrite patterns
- * - Same CLI as nvmf-fio where applicable
+ * - Same CLI as gnor-fio where applicable
  *
  * Options: --bs, --iodepth, --transport, --traddr, --trsvcid, --nqn,
  *          --nsid, --channels, --kato, --runtime,
@@ -25,8 +25,8 @@
 #include <unistd.h>
 #include <cuda_runtime.h>
 
-#include "libnvmf/nvmf.h"
-#include "libnvmf/nvmf_gpu.cuh"
+#include "libgnor/gnor.h"
+#include "libgnor/gnor_gpu.cuh"
  
 #define MAX_QD 256
 #define MAX_CHANNELS 32
@@ -124,7 +124,7 @@ struct fio_gpu_params {
     unsigned int *d_timing_commit_count;
     unsigned long long *d_timing_submit_sum;
     unsigned int *d_timing_submit_count;
-    /* Submit breakdown (inside nvmf_gpu_*_async_impl via nvmf_gpu_io_opts) */
+    /* Submit breakdown (inside gnor_gpu_*_async_impl via gnor_gpu_io_opts) */
     unsigned long long *d_timing_submit_slot_sum;
     unsigned long long *d_timing_submit_validate_sum;
     unsigned long long *d_timing_submit_get_buf_sum;
@@ -215,7 +215,7 @@ __device__ void fio_async_cb(unsigned short status, void *opaque)
  * Maintains up to QD in-flight requests, until stop flag is set and all are drained.
  */
 __global__ void fio_gpu_kernel(
-    struct nvmf_gpu_channel_desc ctx,
+    struct gnor_gpu_channel_desc ctx,
     struct fio_gpu_params params,
     uint32_t *d_completed,
     uint32_t *d_errors,
@@ -240,7 +240,7 @@ __global__ void fio_gpu_kernel(
     __shared__ uint32_t shared_submitted_since_commit;
     __shared__ uint32_t shared_commit_log_seq;
     __shared__ uint32_t shared_poll_log_seq;
-    __shared__ struct nvmf_gpu_poll_parallel_state shared_poll_state;
+    __shared__ struct gnor_gpu_poll_parallel_state shared_poll_state;
     __shared__ int shared_poll_proto_mismatch;
     __shared__ int shared_poll_ret;
     __shared__ struct cell_ctx shared_cell_ctxs[MAX_QD];
@@ -298,7 +298,7 @@ __global__ void fio_gpu_kernel(
     uint32_t local_cell_ids[MAX_CELLS_PER_THREAD];
     struct iovec local_iovs[MAX_CELLS_PER_THREAD][REQIOVS];
     int local_iovcnt[MAX_CELLS_PER_THREAD];
-    struct nvmf_gpu_io_opts local_opts[MAX_CELLS_PER_THREAD];
+    struct gnor_gpu_io_opts local_opts[MAX_CELLS_PER_THREAD];
     int local_ext_handle[MAX_CELLS_PER_THREAD];
     uint32_t local_cell_count = 0;
     uint8_t *ext_base = params.ext_base;
@@ -308,7 +308,7 @@ __global__ void fio_gpu_kernel(
     if (!use_buddy && tid == 0) {
         if (!ext_base || ext_len < (uint64_t)io_size) {
             shared_init_failed = 1;
-        } else if (nvmf_gpu_register_ext_buf(&ctx,
+        } else if (gnor_gpu_register_ext_buf(&ctx,
                                              ext_base,
                                              ext_len,
                                              ext_rkey,
@@ -360,11 +360,11 @@ __global__ void fio_gpu_kernel(
         shared_cb_tokens[cell].d_stale_cb_ignored = d_stale_cb_ignored;
         local_cell_ids[local_cell_count] = cell;
         local_iovcnt[local_cell_count] = 0;
-        local_ext_handle[local_cell_count] = NVMF_GPU_EXT_BUF_INVALID_HANDLE;
+        local_ext_handle[local_cell_count] = GNOR_GPU_EXT_BUF_INVALID_HANDLE;
         /* Default: buddy-backed buffers, no external handle; always defer commit for Phase 1. */
         local_opts[local_cell_count].ext_handles = NULL;
         local_opts[local_cell_count].num_ext_handles = 0;
-        local_opts[local_cell_count].flags = NVMF_GPU_IO_F_DEFER_COMMIT;
+        local_opts[local_cell_count].flags = GNOR_GPU_IO_F_DEFER_COMMIT;
         local_opts[local_cell_count].timing_slot_sum = params.d_timing_submit_slot_sum;
         local_opts[local_cell_count].timing_validate_sum = params.d_timing_submit_validate_sum;
         local_opts[local_cell_count].timing_get_buf_sum = params.d_timing_submit_get_buf_sum;
@@ -376,7 +376,7 @@ __global__ void fio_gpu_kernel(
             while (atomicCAS(&shared_buddy_lock, 0, 1) != 0) {
                 /* spin */
             }
-            int iovcnt = nvmf_gpu_channel_mem_alloc(&ctx, io_size, local_iovs[local_cell_count], REQIOVS);
+            int iovcnt = gnor_gpu_channel_mem_alloc(&ctx, io_size, local_iovs[local_cell_count], REQIOVS);
             atomicExch(&shared_buddy_lock, 0);
             if (iovcnt <= 0) {
                 atomicAdd((unsigned int *)&shared_init_failed, 1U);
@@ -407,13 +407,13 @@ __global__ void fio_gpu_kernel(
                     while (atomicCAS(&shared_buddy_lock, 0, 1) != 0) {
                         /* spin */
                     }
-                    nvmf_gpu_channel_mem_free(&ctx, local_iovs[i], (uint32_t)local_iovcnt[i]);
+                    gnor_gpu_channel_mem_free(&ctx, local_iovs[i], (uint32_t)local_iovcnt[i]);
                     atomicExch(&shared_buddy_lock, 0);
                 }
             }
         }
         if (tid == 0 && !use_buddy) {
-            nvmf_gpu_unregister_ext_buf(&ctx, shared_ext_handle);
+            gnor_gpu_unregister_ext_buf(&ctx, shared_ext_handle);
         }
         if (tid == 0) {
             atomicAdd((unsigned int *)d_errors, 1U);
@@ -424,29 +424,29 @@ __global__ void fio_gpu_kernel(
 
     while (1) {
         uint32_t head_before = 0;
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
         unsigned long long t_poll0 = 0ULL;
 #endif
         uint32_t poll_ops = 0;
         if (tid == 0) {
             head_before = atomicAdd((unsigned int *)ctx.slot_ring.recv_ring_head, 0U);
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
             t_poll0 = params.d_timing_poll_sum ? clock64() : 0ULL;
 #endif
             shared_poll_state.proto_mismatch = &shared_poll_proto_mismatch;
-            shared_poll_ret = nvmf_gpu_poll_begin(&ctx, &shared_poll_state);
+            shared_poll_ret = gnor_gpu_poll_begin(&ctx, &shared_poll_state);
         }
         __syncthreads();
         /* Parallel dispatch: each thread handles completion indices tid, tid+blockDim.x, ... */
         if (shared_poll_ret == 0 && shared_poll_state.num_ops > 0) {
             for (uint32_t i = (uint32_t)tid; i < shared_poll_state.num_ops; i += (uint32_t)blockDim.x)
-                nvmf_gpu_poll_dispatch_one(&ctx, &shared_poll_state, i);
+                gnor_gpu_poll_dispatch_one(&ctx, &shared_poll_state, i);
         }
         __syncthreads();
         if (tid == 0) {
             if (shared_poll_ret == 0 && shared_poll_state.num_ops > 0)
-                shared_poll_ret = nvmf_gpu_poll_commit(&ctx, &shared_poll_state);
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+                shared_poll_ret = gnor_gpu_poll_commit(&ctx, &shared_poll_state);
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
             if (params.d_timing_poll_sum) {
                 unsigned long long t_poll1 = clock64();
                 atomicAdd((unsigned long long *)params.d_timing_poll_sum, t_poll1 - t_poll0);
@@ -455,7 +455,7 @@ __global__ void fio_gpu_kernel(
 #endif
             uint32_t head_after = atomicAdd((unsigned int *)ctx.slot_ring.recv_ring_head, 0U);
             poll_ops = (head_after >= head_before) ? (head_after - head_before) : 0U;
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
             if (params.d_timing_poll_ebusy_count || params.d_timing_poll_success_count) {
                 if (shared_poll_ret == -EBUSY)
                     atomicAdd((unsigned int *)params.d_timing_poll_ebusy_count, 1U);
@@ -537,7 +537,7 @@ __global__ void fio_gpu_kernel(
                  * 1) Error completion through the normal callback path: in_use=0 but status!=0.
                  */
                 if (cell_ctx->in_use == 0 && cell_ctx->status != 0) {
-                    if (cell_ctx->status == NVMF_GPU_STATUS_STALE_CQE) {
+                    if (cell_ctx->status == GNOR_GPU_STATUS_STALE_CQE) {
                         atomicAdd((unsigned int *)d_stale_cqe, 1U);
                     } else {
                         atomicAdd((unsigned int *)d_errors, 1U);
@@ -612,19 +612,19 @@ __global__ void fio_gpu_kernel(
                 cell_ctx->ns_idx = target_ns_idx;
                 shared_cb_tokens[local_cell_ids[i]].issue_id = cell_ctx->issue_id;
                 atomicAdd((unsigned int *)&shared_inflight, 1U);
-                struct nvmf_gpu_req *req = NULL;
-                const struct nvmf_gpu_io_opts *io_opts = &local_opts[i];
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+                struct gnor_gpu_req *req = NULL;
+                const struct gnor_gpu_io_opts *io_opts = &local_opts[i];
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
                 unsigned long long t_submit0 = params.d_timing_submit_sum ? clock64() : 0ULL;
 #endif
                 if (do_read) {
-                    req = nvmf_gpu_readv_async(&ctx, target_nsid, local_iovs[i], local_iovcnt[i],
+                    req = gnor_gpu_readv_async(&ctx, target_nsid, local_iovs[i], local_iovcnt[i],
                                                offset, io_opts, fio_async_cb, &shared_cb_tokens[local_cell_ids[i]]);
                 } else {
-                    req = nvmf_gpu_writev_async(&ctx, target_nsid, local_iovs[i], local_iovcnt[i],
+                    req = gnor_gpu_writev_async(&ctx, target_nsid, local_iovs[i], local_iovcnt[i],
                                                 offset, io_opts, fio_async_cb, &shared_cb_tokens[local_cell_ids[i]]);
                 }
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
                 if (params.d_timing_submit_sum) {
                     unsigned long long t_submit1 = clock64();
                     atomicAdd((unsigned long long *)params.d_timing_submit_sum, t_submit1 - t_submit0);
@@ -645,11 +645,11 @@ __global__ void fio_gpu_kernel(
 
         if (tid == 0 && shared_commit_needed) {
             uint32_t commit_ops = atomicExch((unsigned int *)&shared_submitted_since_commit, 0U);
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
             unsigned long long t_commit0 = params.d_timing_commit_sum ? clock64() : 0ULL;
 #endif
-            int cret = nvmf_gpu_channel_io_commit(&ctx);
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+            int cret = gnor_gpu_channel_io_commit(&ctx);
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
             if (params.d_timing_commit_sum) {
                 unsigned long long t_commit1 = clock64();
                 atomicAdd((unsigned long long *)params.d_timing_commit_sum, t_commit1 - t_commit0);
@@ -677,12 +677,12 @@ __global__ void fio_gpu_kernel(
                 while (atomicCAS(&shared_buddy_lock, 0, 1) != 0) {
                     /* spin */
                 }
-                nvmf_gpu_channel_mem_free(&ctx, local_iovs[i], (uint32_t)local_iovcnt[i]);
+                gnor_gpu_channel_mem_free(&ctx, local_iovs[i], (uint32_t)local_iovcnt[i]);
                 atomicExch(&shared_buddy_lock, 0);
             }
         }
     } else if (tid == 0) {
-        nvmf_gpu_unregister_ext_buf(&ctx, shared_ext_handle);
+        gnor_gpu_unregister_ext_buf(&ctx, shared_ext_handle);
     }
 }
 /*
@@ -693,8 +693,8 @@ __global__ void fio_gpu_kernel(
 
 static void print_usage(void)
 {
-    printf("Usage: nvmf-fio-gpu [options]\n");
-    printf("  Connection (same as nvmf-fio):\n");
+    printf("Usage: gnor-fio-gpu [options]\n");
+    printf("  Connection (same as gnor-fio):\n");
     printf("\t--bs=<N>               Block size in bytes (default: 4096)\n");
     printf("\t--iodepth=<N>          Queue depth (default: 64)\n");
     printf("\t--transport=<trtype>   Transport type (default: rdma)\n");
@@ -715,16 +715,16 @@ static void print_usage(void)
     printf("  Debug:\n");
     printf("\t--io-log                Print GPU-side commit/poll batch sizes (rate-limited)\n");
     printf("\t--io-log-every=<N>       Print 1 out of N events (default: 1024)\n");
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
     printf("\t--timing                Accumulate GPU cycles for poll/commit/submit and print summary\n");
 #endif
 }
 
 int main(int argc, char *argv[])
 {
-    nvmf_ctrl_t ctrl = NULL;
-    nvmf_channel_t *fio_channels = NULL;
-    nvmf_options_t options = NULL;
+    gnor_ctrl_t ctrl = NULL;
+    gnor_channel_t *fio_channels = NULL;
+    gnor_options_t options = NULL;
 
     const char *transport = "rdma";
     char *traddr = NULL;
@@ -739,12 +739,12 @@ int main(int argc, char *argv[])
     int use_buddy = 0;
     int io_log = 0;
     unsigned int io_log_every = 1024;
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
     int enable_timing = 0;
 #endif
 
-    struct nvmf_gpu_channel_desc *h_ctx_arr = NULL;
-    nvmf_gpu_ext_buf_t *ext_buf_arr = NULL;
+    struct gnor_gpu_channel_desc *h_ctx_arr = NULL;
+    gnor_gpu_ext_buf_t *ext_buf_arr = NULL;
     void **ext_base_arr = NULL;
     uint32_t *ext_rkey_arr = NULL;
     unsigned int *h_nsids = NULL;
@@ -762,7 +762,7 @@ int main(int argc, char *argv[])
     uint32_t **d_stale_cb_ignored_arr = NULL;
     unsigned long long **d_lat_cycles_arr = NULL;
     int **d_stop_arr = NULL;
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
     /* Timing (--timing): per-channel device buffers for poll/commit/submit cycles */
     unsigned long long **d_timing_poll_sum = NULL;
     unsigned int **d_timing_poll_count = NULL;
@@ -846,7 +846,7 @@ int main(int argc, char *argv[])
         {"buddy", no_argument, 0, 'S'},
         {"io-log", no_argument, 0, 'L'},
         {"io-log-every", required_argument, 0, 'E'},
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
         {"timing", no_argument, 0, 'M'},
 #endif
         {0, 0, 0, 0}
@@ -854,7 +854,7 @@ int main(int argc, char *argv[])
 
     int long_index = 0, opt;
     const char *optstring =
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
         "b:d:T:a:s:n:i:q:k:t:g:I:o:SLE:Mh";
 #else
         "b:d:T:a:s:n:i:q:k:t:g:I:o:SLE:h";
@@ -899,7 +899,7 @@ int main(int argc, char *argv[])
             io_log_every = (unsigned int)atoi(optarg);
             if (io_log_every == 0) io_log_every = 1;
             break;
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
         case 'M':
             enable_timing = 1;
             break;
@@ -945,33 +945,33 @@ int main(int argc, char *argv[])
     signal(SIGINT, handle_stop_signal);
     signal(SIGTERM, handle_stop_signal);
 
-    options = nvmf_options_init();
+    options = gnor_options_init();
     if (!options) {
         fprintf(stderr, "Failed to allocate options\n");
         return -1;
     }
 
-    nvmf_options_set_transport(options, transport);
-    nvmf_options_set_traddr(options, traddr);
-    nvmf_options_set_trsvcid(options, trsvcid);
-    nvmf_options_set_trnqn(options, nqn);
+    gnor_options_set_transport(options, transport);
+    gnor_options_set_traddr(options, traddr);
+    gnor_options_set_trsvcid(options, trsvcid);
+    gnor_options_set_trnqn(options, nqn);
     if (nsid_input)
-        nvmf_options_set_nsid(options, nsid_input);
-    nvmf_options_set_kato(options, kato_ms);
-    nvmf_options_set_max_channels(options, channels);
+        gnor_options_set_nsid(options, nsid_input);
+    gnor_options_set_kato(options, kato_ms);
+    gnor_options_set_max_channels(options, channels);
 
     if (gpu_pcie && gpu_pcie[0]) {
-        nvmf_options_set_gpu_pcie_addr(options, gpu_pcie);
-    } else if (nvmf_get_gpu_pcie_addr_from_cuda(gpu_pcie_buf, sizeof(gpu_pcie_buf)) == 0) {
-        nvmf_options_set_gpu_pcie_addr(options, gpu_pcie_buf);
+        gnor_options_set_gpu_pcie_addr(options, gpu_pcie);
+    } else if (gnor_get_gpu_pcie_addr_from_cuda(gpu_pcie_buf, sizeof(gpu_pcie_buf)) == 0) {
+        gnor_options_set_gpu_pcie_addr(options, gpu_pcie_buf);
         printf("Auto-detected GPU PCIe: %s\n", gpu_pcie_buf);
     } else {
         fprintf(stderr, "GPU PCIe address required. Use --gpu-pcie=...\n");
-        nvmf_options_free(options);
+        gnor_options_free(options);
         return 1;
     }
     if (ib_dev && ib_dev[0])
-        nvmf_options_set_ib_dev_name(options, ib_dev);
+        gnor_options_set_ib_dev_name(options, ib_dev);
 
     /*
      * IMPORTANT: Do not override GPU buddy "blocks" sizing here.
@@ -983,15 +983,15 @@ int main(int argc, char *argv[])
      * allocations to fail and the kernel to exit without any completions.
      */
 
-    ctrl = nvmf_ctrl_create(options);
+    ctrl = gnor_ctrl_create(options);
     if (!ctrl) {
         fprintf(stderr, "Failed to create controller\n");
-        nvmf_options_free(options);
+        gnor_options_free(options);
         return -1;
     }
 
     {
-        unsigned int discovered_count = nvmf_ns_count(ctrl);
+        unsigned int discovered_count = gnor_ns_count(ctrl);
         bool nsid_found = false;
         unsigned int valid_count = 0;
         unsigned int max_block_size = 0;
@@ -1001,8 +1001,8 @@ int main(int argc, char *argv[])
 
         if (discovered_count == 0) {
             fprintf(stderr, "No namespace discovered\n");
-            nvmf_ctrl_release(ctrl);
-            nvmf_options_free(options);
+            gnor_ctrl_release(ctrl);
+            gnor_options_free(options);
             return -1;
         }
 
@@ -1014,14 +1014,14 @@ int main(int argc, char *argv[])
             free(tmp_nsids);
             free(tmp_ns_size_bytes);
             free(tmp_block_sizes);
-            nvmf_ctrl_release(ctrl);
-            nvmf_options_free(options);
+            gnor_ctrl_release(ctrl);
+            gnor_options_free(options);
             return -1;
         }
 
         if (nsid_input != 0) {
             for (unsigned int i = 0; i < discovered_count; i++) {
-                if (nvmf_ns_nsid(ctrl, i) == nsid_input) {
+                if (gnor_ns_nsid(ctrl, i) == nsid_input) {
                     nsid_found = true;
                     break;
                 }
@@ -1029,11 +1029,11 @@ int main(int argc, char *argv[])
             if (!nsid_found) {
                 fprintf(stderr, "Requested --nsid=%u not found on target. Discovered nsids:", nsid_input);
                 for (unsigned int i = 0; i < discovered_count; i++) {
-                    fprintf(stderr, " %u", nvmf_ns_nsid(ctrl, i));
+                    fprintf(stderr, " %u", gnor_ns_nsid(ctrl, i));
                 }
                 fprintf(stderr, "\n");
-                nvmf_ctrl_release(ctrl);
-                nvmf_options_free(options);
+                gnor_ctrl_release(ctrl);
+                gnor_options_free(options);
                 return -1;
             }
             nsid = nsid_input;
@@ -1042,15 +1042,15 @@ int main(int argc, char *argv[])
         }
 
         for (unsigned int i = 0; i < discovered_count; i++) {
-            unsigned int discovered_nsid = nvmf_ns_nsid(ctrl, i);
+            unsigned int discovered_nsid = gnor_ns_nsid(ctrl, i);
             if (!discovered_nsid) {
                 continue;
             }
             if (nsid_input != 0 && discovered_nsid != nsid_input) {
                 continue;
             }
-            lbads = nvmf_ns_lbads(ctrl, discovered_nsid);
-            nsze = nvmf_ns_nsze(ctrl, discovered_nsid);
+            lbads = gnor_ns_lbads(ctrl, discovered_nsid);
+            nsze = gnor_ns_nsze(ctrl, discovered_nsid);
             unsigned int ns_block_size = (1U << (lbads > 0 ? lbads : 12));
             uint64_t ns_bytes = (uint64_t)nsze * (uint64_t)ns_block_size;
             if (ns_bytes == 0) {
@@ -1074,8 +1074,8 @@ int main(int argc, char *argv[])
             free(tmp_nsids);
             free(tmp_ns_size_bytes);
             free(tmp_block_sizes);
-            nvmf_ctrl_release(ctrl);
-            nvmf_options_free(options);
+            gnor_ctrl_release(ctrl);
+            gnor_options_free(options);
             return -1;
         }
 
@@ -1093,8 +1093,8 @@ int main(int argc, char *argv[])
             free(tmp_nsids);
             free(tmp_ns_size_bytes);
             free(tmp_block_sizes);
-            nvmf_ctrl_release(ctrl);
-            nvmf_options_free(options);
+            gnor_ctrl_release(ctrl);
+            gnor_options_free(options);
             return -1;
         }
 
@@ -1108,8 +1108,8 @@ int main(int argc, char *argv[])
                 free(tmp_nsids);
                 free(tmp_ns_size_bytes);
                 free(tmp_block_sizes);
-                nvmf_ctrl_release(ctrl);
-                nvmf_options_free(options);
+                gnor_ctrl_release(ctrl);
+                gnor_options_free(options);
                 return -1;
             }
             h_nsids[ns_count] = tmp_nsids[i];
@@ -1123,8 +1123,8 @@ int main(int argc, char *argv[])
 
         if (ns_count == 0) {
             fprintf(stderr, "No namespace size is large enough for bs=%u\n", bs);
-            nvmf_ctrl_release(ctrl);
-            nvmf_options_free(options);
+            gnor_ctrl_release(ctrl);
+            gnor_options_free(options);
             return -1;
         }
 
@@ -1167,9 +1167,9 @@ int main(int argc, char *argv[])
         }
     }
 
-    fio_channels = (nvmf_channel_t *)calloc(channels, sizeof(nvmf_channel_t));
-    h_ctx_arr = (struct nvmf_gpu_channel_desc *)calloc(channels, sizeof(struct nvmf_gpu_channel_desc));
-    ext_buf_arr = (nvmf_gpu_ext_buf_t *)calloc(channels, sizeof(nvmf_gpu_ext_buf_t));
+    fio_channels = (gnor_channel_t *)calloc(channels, sizeof(gnor_channel_t));
+    h_ctx_arr = (struct gnor_gpu_channel_desc *)calloc(channels, sizeof(struct gnor_gpu_channel_desc));
+    ext_buf_arr = (gnor_gpu_ext_buf_t *)calloc(channels, sizeof(gnor_gpu_ext_buf_t));
     ext_base_arr = (void **)calloc(channels, sizeof(void *));
     ext_rkey_arr = (uint32_t *)calloc(channels, sizeof(uint32_t));
     d_ns_next_offsets_arr = (uint64_t **)calloc(channels, sizeof(uint64_t *));
@@ -1184,7 +1184,7 @@ int main(int argc, char *argv[])
     d_lat_cycles_arr = (unsigned long long **)calloc(channels, sizeof(unsigned long long *));
     d_stop_arr = (int **)calloc(channels, sizeof(int *));
     streams = (cudaStream_t *)calloc(channels, sizeof(cudaStream_t));
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
     if (enable_timing) {
         d_timing_poll_sum = (unsigned long long **)calloc(channels, sizeof(unsigned long long *));
         d_timing_poll_count = (unsigned int **)calloc(channels, sizeof(unsigned int *));
@@ -1233,12 +1233,12 @@ int main(int argc, char *argv[])
     }
 
     for (unsigned int i = 0; i < channels; i++) {
-        fio_channels[i] = nvmf_channel_create_gpu(ctrl);
+        fio_channels[i] = gnor_channel_create_gpu(ctrl);
         if (!fio_channels[i]) {
             fprintf(stderr, "Failed to create GPU channel %u\n", i);
             goto cleanup;
         }
-        if (nvmf_gpu_get_channel_desc(fio_channels[i], &h_ctx_arr[i]) != 0) {
+        if (gnor_gpu_get_channel_desc(fio_channels[i], &h_ctx_arr[i]) != 0) {
             fprintf(stderr, "Failed to get GPU context for channel %u\n", i);
             goto cleanup;
         }
@@ -1249,7 +1249,7 @@ int main(int argc, char *argv[])
         ext_rkey_arr[i] = 0;
         if (!use_buddy) {
             size_t ext_bytes = (size_t)bs * (size_t)qd_per_channel;
-            if (nvmf_gpu_ext_buf_create(fio_channels[i],
+            if (gnor_gpu_ext_buf_create(fio_channels[i],
                                         ext_bytes,
                                         4096,
                                         &ext_base_arr[i],
@@ -1275,7 +1275,7 @@ int main(int argc, char *argv[])
         CUDA_CHECK(cudaMalloc(&d_lat_cycles_arr[i], sizeof(unsigned long long)));
         CUDA_CHECK(cudaMalloc(&d_stop_arr[i], sizeof(int)));
         CUDA_CHECK(cudaMemset(d_stop_arr[i], 0, sizeof(int)));
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
         if (enable_timing) {
             CUDA_CHECK(cudaMalloc(&d_timing_poll_sum[i], sizeof(unsigned long long)));
             CUDA_CHECK(cudaMalloc(&d_timing_poll_count[i], sizeof(unsigned int)));
@@ -1458,7 +1458,7 @@ int main(int argc, char *argv[])
         params.ext_base = (uint8_t *)ext_base_arr[c];
         params.ext_len = (uint64_t)bs * (uint64_t)qd_per_channel;
         params.ext_rkey = ext_rkey_arr[c];
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
         if (enable_timing) {
             params.d_timing_poll_sum = d_timing_poll_sum[c];
             params.d_timing_poll_count = d_timing_poll_count[c];
@@ -1695,7 +1695,7 @@ int main(int argc, char *argv[])
         printf("SUMMARY counters: io_errors=%u stale_cqe=%u orphan_reclaims=%u stale_cb_ignored=%u\n",
                sum_errors, sum_stale_cqe, sum_orphan_reclaim, sum_stale_cb_ignored);
 
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
         /* Timing summary (--timing): average GPU cycles per poll/commit/submit call */
         if (enable_timing && d_timing_poll_sum && ns_per_cycle > 0.0) {
             unsigned long long total_poll_sum = 0, total_commit_sum = 0, total_submit_sum = 0;
@@ -1943,7 +1943,7 @@ cleanup:
         }
         free(d_ns_lat_cycles_arr);
     }
-#if defined(NVMF_FIO_GPU_ENABLE_TIMING)
+#if defined(GNOR_FIO_GPU_ENABLE_TIMING)
     if (d_timing_poll_sum) {
         for (unsigned int c = 0; c < n_created; c++) {
             if (d_timing_poll_sum[c]) cudaFree(d_timing_poll_sum[c]);
@@ -2019,7 +2019,7 @@ cleanup:
 #endif
     if (ext_buf_arr) {
         for (unsigned int c = 0; c < n_created; c++) {
-            if (ext_buf_arr[c]) nvmf_gpu_ext_buf_destroy(ext_buf_arr[c]);
+            if (ext_buf_arr[c]) gnor_gpu_ext_buf_destroy(ext_buf_arr[c]);
         }
         free(ext_buf_arr);
     }
@@ -2052,13 +2052,13 @@ cleanup:
     free(h_ns_lat_cycles_tmp);
     if (fio_channels) {
         for (unsigned int c = 0; c < n_created; c++) {
-            if (fio_channels[c]) nvmf_channel_destroy(fio_channels[c]);
+            if (fio_channels[c]) gnor_channel_destroy(fio_channels[c]);
         }
         free(fio_channels);
     }
     free(h_ctx_arr);
-    if (ctrl) nvmf_ctrl_release(ctrl);
-    nvmf_options_free(options);
+    if (ctrl) gnor_ctrl_release(ctrl);
+    gnor_options_free(options);
 
     return 0;
 }

@@ -1,5 +1,5 @@
-#ifndef _LIBNVMF_LOG_
-#define _LIBNVMF_LOG_
+#ifndef _LIBGNOR_LOG_
+#define _LIBGNOR_LOG_
 
 #include <pthread.h>
 #include <stdio.h>
@@ -44,4 +44,4 @@
     } while (0)
 #endif
 
-#endif /* _LIBNVMF_LOG_ */
+#endif /* _LIBGNOR_LOG_ */

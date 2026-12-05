@@ -1,5 +1,5 @@
-#ifndef _LIBNVMF_PRIVATE_
-#define _LIBNVMF_PRIVATE_
+#ifndef _LIBGNOR_PRIVATE_
+#define _LIBGNOR_PRIVATE_
 
 #include "internal/types.h"
 #include "internal/list.h"
@@ -13,58 +13,58 @@
 #include <pthread.h>
 #include <poll.h>
 
-#define NVMF_MIN_QUEUE_SIZE 16
-#define NVMF_GPU_MAX_SGL_DESCS 16
-#define NVMF_MAX_QUEUE_SIZE 1024
-#define NVMF_DEF_QUEUE_SIZE 128
-#define NVMF_DEF_MAX_CHANNELS 128
+#define GNOR_MIN_QUEUE_SIZE 16
+#define GNOR_GPU_MAX_SGL_DESCS 16
+#define GNOR_MAX_QUEUE_SIZE 1024
+#define GNOR_DEF_QUEUE_SIZE 128
+#define GNOR_DEF_MAX_CHANNELS 128
 #define NVME_DEF_KATO 5000
 #define NVME_KATO_GRACE 1000
-#define NVMF_MAX_IOV 128
-#define NVMF_DEF_MDTS 8
-#define NVMF_DEF_PAGE_SHIFT 12
-#define NVMF_SECTOR_SIZE 512
-#define NVMF_SECTOR_SHIFT 9
-#define NVMF_GPU_DATA_BUDDY_BLOCK_SIZE_DEFAULT (1U << NVMF_DEF_PAGE_SHIFT)
-#define NVMF_GPU_DATA_BUDDY_MIN_BLOCK_SIZE (1U << NVMF_DEF_PAGE_SHIFT)
+#define GNOR_MAX_IOV 128
+#define GNOR_DEF_MDTS 8
+#define GNOR_DEF_PAGE_SHIFT 12
+#define GNOR_SECTOR_SIZE 512
+#define GNOR_SECTOR_SHIFT 9
+#define GNOR_GPU_DATA_BUDDY_BLOCK_SIZE_DEFAULT (1U << GNOR_DEF_PAGE_SHIFT)
+#define GNOR_GPU_DATA_BUDDY_MIN_BLOCK_SIZE (1U << GNOR_DEF_PAGE_SHIFT)
 /*
  * GPU Data Slab Blocks Default:
  * - 0: Enable runtime sizing per GPU channel. The library estimates total
  *      bytes as (1U << mdts) * 512B * queue_size, applies
- *      NVMF_RDMA_BUDDY_PREALLOC_DIV if >1, then divides by block_size,
+ *      GNOR_RDMA_BUDDY_PREALLOC_DIV if >1, then divides by block_size,
  *      rounds up, enforces minimum 2 blocks, and rounds up to the nearest
  *      power of two.
  * - 1: Invalid value. The library rejects 1 to avoid a degenerate slab.
  * - N (>1): Use a fixed number of blocks per GPU channel. No runtime
  *      estimation or rounding is applied; the exact value is used.
  *
- * Users can override per-controller via nvmf_options_set_gpu_data_slab_blocks()
+ * Users can override per-controller via gnor_options_set_gpu_data_slab_blocks()
  * with the same semantics.
  */
-#define NVMF_GPU_DATA_SLAB_BLOCKS_DEFAULT 0
+#define GNOR_GPU_DATA_SLAB_BLOCKS_DEFAULT 0
 /* Default I/O queue poll timeout in milliseconds. 0 means tight polling. */
-#define NVMF_DEF_QUEUE_POLL_TIMEOUT_MS 0
+#define GNOR_DEF_QUEUE_POLL_TIMEOUT_MS 0
 /* Default RDMA CQ processing mode. true enables busy-poll for lower latency. */
-#define NVMF_DEF_RDMA_BUSY_POLL true
+#define GNOR_DEF_RDMA_BUSY_POLL true
 
 /*
  * Internal transport identifiers used for fast selection without string
  * comparisons. These are separate from NVMe discovery TRTYPE values.
  */
-enum nvmf_transport_type {
-    NVMF_TRANSPORT_INVALID = 0,
-    NVMF_TRANSPORT_RDMA = 1,
-    NVMF_TRANSPORT_MAX,
+enum gnor_transport_type {
+    GNOR_TRANSPORT_INVALID = 0,
+    GNOR_TRANSPORT_RDMA = 1,
+    GNOR_TRANSPORT_MAX,
 };
 
-struct nvmf_channel;
-struct nvmf_request;
+struct gnor_channel;
+struct gnor_request;
 
 /*
  * GPU Channel Private Data (DOCA Native).
  */
 struct doca_gpu;
-struct nvmf_gpu_req;
+struct gnor_gpu_req;
 
 struct doca_mmap;
 struct doca_buf_arr;
@@ -72,13 +72,13 @@ struct doca_buf_arr;
 /**
  * Host-side buddy allocator state for GPU I/O buffers.
  * Aggregates allocation handles and Verbs registration for unified lifecycle management.
- * GPU view is assembled in nvmf_gpu_get_context() as nvmf_gpu_buddy_desc.
+ * GPU view is assembled in gnor_gpu_get_context() as gnor_gpu_buddy_desc.
  */
-struct nvmf_gpu_buddy_host {
+struct gnor_gpu_buddy_host {
     void *mem;           /**< GPU memory from doca_gpu_mem_alloc */
     void *bitmap_l0;     /**< GPU bitmap for L0 (1 block) allocator units */
-    void *bitmap_l1;     /**< GPU bitmap for L1 (NVMF_GPU_BUDDY_L1_BLOCKS blocks) allocator units */
-    void *bitmap_l2;     /**< GPU bitmap for L2 (NVMF_GPU_BUDDY_L2_BLOCKS blocks) allocator units */
+    void *bitmap_l1;     /**< GPU bitmap for L1 (GNOR_GPU_BUDDY_L1_BLOCKS blocks) allocator units */
+    void *bitmap_l2;     /**< GPU bitmap for L2 (GNOR_GPU_BUDDY_L2_BLOCKS blocks) allocator units */
     void *alloc_order;   /**< GPU per-block allocation order metadata */
     void *alloc_span_blocks; /**< GPU per-block allocation span metadata */
     uint32_t block_size;
@@ -93,9 +93,9 @@ struct nvmf_gpu_buddy_host {
 /**
  * Host-side handle for an external, DOCA-allocated and Verbs-registered GPU buffer.
  * Used to simulate application-managed GPU memory that is later registered on
- * the device via nvmf_gpu_register_ext_buf().
+ * the device via gnor_gpu_register_ext_buf().
  */
-struct nvmf_gpu_ext_buf_host {
+struct gnor_gpu_ext_buf_host {
     void *doca_gpu;   /**< DOCA GPU handle used for allocation (struct doca_gpu *). */
     void *mem;        /**< GPU memory from doca_gpu_mem_alloc. */
     void *mr;         /**< ibv_mr * for Verbs registration. */
@@ -105,7 +105,7 @@ struct nvmf_gpu_ext_buf_host {
 };
 
 /** DOCA buf pool: mem + mmap + buf_arr (host) + buf_arr_gpu (device handle). */
-struct nvmf_gpu_doca_buf_pool {
+struct gnor_gpu_doca_buf_pool {
     struct doca_mmap *mmap;
     struct doca_buf_arr *buf_arr;
     void *buf_arr_gpu;   /**< doca_gpu_buf_arr * for device-side API */
@@ -113,14 +113,14 @@ struct nvmf_gpu_doca_buf_pool {
 };
 
 /** Host-side: request state (allocation handles for cid metadata). */
-struct nvmf_gpu_channel_req_host {
-    struct nvmf_gpu_req *req_by_cid;
+struct gnor_gpu_channel_req_host {
+    struct gnor_gpu_req *req_by_cid;
     uint32_t *slot_bind_cid;
     uint32_t slot_count;
 };
 
 /** Host-side: slot ring (allocation handles for head, tail, etc.). */
-struct nvmf_gpu_channel_slot_host {
+struct gnor_gpu_channel_slot_host {
     void *slot_bitmap;         /**< GPU: per-slot in-use bitmap (reserved) */
     uint32_t *recv_slot_ring;  /**< GPU: FIFO of slot indices (reserved) */
     uint32_t *recv_ring_head;  /**< GPU: consumer index */
@@ -128,13 +128,13 @@ struct nvmf_gpu_channel_slot_host {
 };
 
 /** Host-side: poll state (allocation handle for cq_idx). */
-struct nvmf_gpu_channel_poll_host {
+struct gnor_gpu_channel_poll_host {
     void *cq_idx;   /**< GPU: CQ consumer index */
     uint32_t cq_depth;
 };
 
-/** Connect params: host fills, GPU reads to build capsule. Must match nvmf_gpu.cuh. */
-struct nvmf_gpu_connect_params_host {
+/** Connect params: host fills, GPU reads to build capsule. Must match gnor_gpu.cuh. */
+struct gnor_gpu_connect_params_host {
     uint8_t  hostid[16];
     uint16_t cntlid;
     uint16_t qid;
@@ -145,40 +145,40 @@ struct nvmf_gpu_connect_params_host {
 };
 
 /** Host-side GPU channel private data (DOCA Native). */
-struct nvmf_gpu_channel {
+struct gnor_gpu_channel {
     void *gpu_rdma;  /* DOCA Native: struct doca_gpu_dev_rdma * */
 
     /* DOCA Native: cmd, recv, sgl pools (data uses buddy allocator) */
-    struct nvmf_gpu_doca_buf_pool cmd_pool;
-    struct nvmf_gpu_doca_buf_pool recv_pool;
-    struct nvmf_gpu_doca_buf_pool sgl_pool;
+    struct gnor_gpu_doca_buf_pool cmd_pool;
+    struct gnor_gpu_doca_buf_pool recv_pool;
+    struct gnor_gpu_doca_buf_pool sgl_pool;
 
-    /** Connect: dedicated capsule buffer (NVMF_CONNECT_CAPSULE_SIZE bytes); GPU builds capsule here */
-    struct nvmf_gpu_doca_buf_pool connect_capsule;
+    /** Connect: dedicated capsule buffer (GNOR_CONNECT_CAPSULE_SIZE bytes); GPU builds capsule here */
+    struct gnor_gpu_doca_buf_pool connect_capsule;
 
     /* DOCA Native: aggregated buddy allocator (mem, bitmap, mr, etc.) */
-    struct nvmf_gpu_buddy_host data_buddy; 
+    struct gnor_gpu_buddy_host data_buddy; 
 
     /* Optional table of external, pre-registered GPU buffers (device memory). */
-    void *ext_bufs;      /**< GPU pointer to array of struct nvmf_gpu_ext_buf_desc. */
+    void *ext_bufs;      /**< GPU pointer to array of struct gnor_gpu_ext_buf_desc. */
     uint32_t ext_buf_cap;/**< Capacity (number of entries) in ext_bufs array. */
     uint32_t *ns_map_nsid;
     uint32_t *ns_map_lba_size;
     uint32_t ns_map_cap;
     uint32_t ns_map_count;
 
-    struct nvmf_gpu_connect_params_host connect_params;
+    struct gnor_gpu_connect_params_host connect_params;
 
-    struct nvmf_gpu_channel_req_host req_state;
-    struct nvmf_gpu_channel_slot_host slot_ring;
-    struct nvmf_gpu_channel_poll_host poll_state;
+    struct gnor_gpu_channel_req_host req_state;
+    struct gnor_gpu_channel_slot_host slot_ring;
+    struct gnor_gpu_channel_poll_host poll_state;
 };
 
-struct nvmf_ctrl_options {
+struct gnor_ctrl_options {
     unsigned mask;
     char *transport;
     /* Transport type resolved from the user-provided transport string. */
-    enum nvmf_transport_type transport_type;
+    enum gnor_transport_type transport_type;
     char *traddr;
     char *trsvcid;
     char *trnqn;
@@ -200,7 +200,7 @@ struct nvmf_ctrl_options {
     char *ib_dev_name;   /* IB device name, e.g. mlx5_0; default "mlx5_0" if NULL */
 };
 
-typedef void *nvmf_transport_ctrl_t;
+typedef void *gnor_transport_ctrl_t;
 
 struct nvme_ns {
     __u32 nsid;
@@ -219,9 +219,9 @@ struct nvme_ns {
 #define REQ_DONE 6
 #define REQ_STATE_MAX 7
 
-struct nvmf_request {
+struct gnor_request {
     /* Host admin request; data I/O requests live on the GPU. */
-    struct nvmf_queue *queue;
+    struct gnor_queue *queue;
 
     /* nvme cmd & cqe */
     struct nvme_command *cmd;
@@ -240,8 +240,8 @@ struct nvmf_request {
     /* for inflight/retransfer state */
     struct list_head node;
 
-    /* cb: callback function used by libnvmf */
-    void (*cb)(struct nvmf_request *req, void *opaque);
+    /* cb: callback function used by libgnor */
+    void (*cb)(struct gnor_request *req, void *opaque);
     void *opaque;
     /* Internal admin completion callback (keep-alive). */
     void (*ucb)(__u16 status, void *opaque);
@@ -260,12 +260,12 @@ struct nvmf_request {
 };
 
 #ifdef LAT_DEBUG
-static inline void nvmf_request_set_lat(struct nvmf_request *req, int state)
+static inline void gnor_request_set_lat(struct gnor_request *req, int state)
 {
-    req->lat_debug[state] = nvmf_now_us();
+    req->lat_debug[state] = gnor_now_us();
 }
 #else
-static inline void nvmf_request_set_lat(struct nvmf_request *req, int state)
+static inline void gnor_request_set_lat(struct gnor_request *req, int state)
 {
 }
 #endif
@@ -278,7 +278,7 @@ static inline void nvmf_request_set_lat(struct nvmf_request *req, int state)
 #define QUEUE_STATE_EXIT 5
 #define QUEUE_STATE_ERROR 99
 
-struct nvmf_queue_work {
+struct gnor_queue_work {
     struct llist_node node;
     int (*func)(void *arg);
     void *arg;
@@ -288,25 +288,25 @@ struct nvmf_queue_work {
     pthread_mutex_t mutex;
 };
 
-struct nvmf_queue_timer {
+struct gnor_queue_timer {
     struct list_head node;
-    void (*func)(struct nvmf_queue_timer *timer, void *arg);
+    void (*func)(struct gnor_queue_timer *timer, void *arg);
     void *arg;
     __u64 expired;
 };
 
-struct nvmf_ctrl;
-struct nvmf_queue;
-struct nvmf_channel;
+struct gnor_ctrl;
+struct gnor_queue;
+struct gnor_channel;
 
-struct nvmf_pfd {
+struct gnor_pfd {
     struct list_head node;
     struct pollfd pfd;
-    int (*pollin_cb)(struct nvmf_queue *queue, short event);
-    int (*pollout_cb)(struct nvmf_queue *queue, short event);
+    int (*pollin_cb)(struct gnor_queue *queue, short event);
+    int (*pollout_cb)(struct gnor_queue *queue, short event);
 };
 
-struct nvmf_channel {
+struct gnor_channel {
     /*
      * A channel is a per-user io context.
      *
@@ -315,21 +315,21 @@ struct nvmf_channel {
      * - priv points to the GPU channel resources.
      */
     struct list_head node;
-    struct nvmf_ctrl *ctrl;
-    struct nvmf_queue *queue;
+    struct gnor_ctrl *ctrl;
+    struct gnor_queue *queue;
     /*
      * GPU channel private data.
      */
     void *priv;
 };
 
-int nvmf_gpu_channel_init(struct nvmf_channel *ch);
-void nvmf_gpu_channel_deinit(struct nvmf_channel *ch);
+int gnor_gpu_channel_init(struct gnor_channel *ch);
+void gnor_gpu_channel_deinit(struct gnor_channel *ch);
 
 /* typically, thread eventfd, io queue fd, io queue ctrl fd(Ex, rdma cma) */
 #define PFDMAX 3
-struct nvmf_queue {
-    struct nvmf_ctrl *ctrl;
+struct gnor_queue {
+    struct gnor_ctrl *ctrl;
     void *priv;
     __u32 qsize;
     __u16 qid;
@@ -362,13 +362,13 @@ struct nvmf_queue {
     /* double linked list for retransfer request during re-connect */
     struct list_head retransfer;
 
-    /* nvmf_request slab */
+    /* gnor_request slab */
     slab_t slab_req;
 };
 
-struct nvmf_ctrl {
-    struct nvmf_transport_ops *transport_ops;
-    struct nvmf_ctrl_options *opts;
+struct gnor_ctrl {
+    struct gnor_transport_ops *transport_ops;
+    struct gnor_ctrl_options *opts;
 
     __u16 cntlid;
 
@@ -396,7 +396,7 @@ struct nvmf_ctrl {
     struct nvme_ns *nslist; /* all the namespaces */
 
     /* queues */
-    struct nvmf_queue *queues;
+    struct gnor_queue *queues;
     pthread_mutex_t channel_lock;
     struct list_head channels;
 
@@ -408,130 +408,130 @@ struct nvmf_ctrl {
     int eventfd;
     pthread_mutex_t process_lock;
     /* kato request */
-    struct nvmf_request *kato_req;
+    struct gnor_request *kato_req;
 };
 
-struct nvmf_transport_ops {
+struct gnor_transport_ops {
     struct list_head entry;
     const char *name;
     /* Enum identifier used for fast transport selection. */
-    enum nvmf_transport_type type;
+    enum gnor_transport_type type;
 
-    int (*ctrl_process_queue)(struct nvmf_queue *queue, short revents);
-    int (*create_queue)(struct nvmf_queue *queue);
-    int (*release_queue)(struct nvmf_queue *queue);
-    int (*restart_queue)(struct nvmf_queue *queue);
-    struct nvmf_request *(*alloc_request)(struct nvmf_queue *queue);
-    void (*free_request)(struct nvmf_request *req);
-    int (*queue_request)(struct nvmf_request *req, struct iovec *iovs, int iovcnt);
-    int (*queue_fd)(struct nvmf_queue *queue);
-    int (*queue_event)(struct nvmf_queue *queue);
+    int (*ctrl_process_queue)(struct gnor_queue *queue, short revents);
+    int (*create_queue)(struct gnor_queue *queue);
+    int (*release_queue)(struct gnor_queue *queue);
+    int (*restart_queue)(struct gnor_queue *queue);
+    struct gnor_request *(*alloc_request)(struct gnor_queue *queue);
+    void (*free_request)(struct gnor_request *req);
+    int (*queue_request)(struct gnor_request *req, struct iovec *iovs, int iovcnt);
+    int (*queue_fd)(struct gnor_queue *queue);
+    int (*queue_event)(struct gnor_queue *queue);
 };
 
 /* transport API */
-int nvmf_transport_register(struct nvmf_transport_ops *ops);
-void nvmf_transport_unregister(struct nvmf_transport_ops *ops);
-struct nvmf_transport_ops *nvmf_transport_lookup(enum nvmf_transport_type type);
-void nvmf_transport_rdma_init(void);
-int nvmf_rdma_get_gpu_handle(struct nvmf_queue *queue, void **gpu_rdma_out);
+int gnor_transport_register(struct gnor_transport_ops *ops);
+void gnor_transport_unregister(struct gnor_transport_ops *ops);
+struct gnor_transport_ops *gnor_transport_lookup(enum gnor_transport_type type);
+void gnor_transport_rdma_init(void);
+int gnor_rdma_get_gpu_handle(struct gnor_queue *queue, void **gpu_rdma_out);
 
 /* ctrl API */
-int nvmf_ctrl_enable(struct nvmf_ctrl *ctrl);
-int nvmf_ctrl_identify(struct nvmf_ctrl *ctrl);
-int nvmf_ctrl_set_io_queues(struct nvmf_ctrl *ctrl, int queues);
-void nvmf_ctrl_kick(struct nvmf_ctrl *ctrl);
-void nvmf_ctrl_set_reset(struct nvmf_ctrl *ctrl, bool reset);
-static inline void nvmf_req_set_done(struct nvmf_request *req, bool done)
+int gnor_ctrl_enable(struct gnor_ctrl *ctrl);
+int gnor_ctrl_identify(struct gnor_ctrl *ctrl);
+int gnor_ctrl_set_io_queues(struct gnor_ctrl *ctrl, int queues);
+void gnor_ctrl_kick(struct gnor_ctrl *ctrl);
+void gnor_ctrl_set_reset(struct gnor_ctrl *ctrl, bool reset);
+static inline void gnor_req_set_done(struct gnor_request *req, bool done)
 {
     __atomic_store_n(&req->done, done, __ATOMIC_SEQ_CST);
 }
 
-static inline struct nvmf_request *nvmf_ctrl_alloc_request(struct nvmf_ctrl *ctrl,
-                                                           struct nvmf_queue *queue)
+static inline struct gnor_request *gnor_ctrl_alloc_request(struct gnor_ctrl *ctrl,
+                                                           struct gnor_queue *queue)
 {
-    struct nvmf_request *req = ctrl->transport_ops->alloc_request(queue);
+    struct gnor_request *req = ctrl->transport_ops->alloc_request(queue);
 
     if (req) {
         queue->nr_inflight++;
-        nvmf_request_set_lat(req, REQ_ALLOCATED);
+        gnor_request_set_lat(req, REQ_ALLOCATED);
     }
 
     return req;
 }
 
-static inline void nvmf_ctrl_free_request(struct nvmf_ctrl *ctrl, struct nvmf_request *req)
+static inline void gnor_ctrl_free_request(struct gnor_ctrl *ctrl, struct gnor_request *req)
 {
     --req->queue->nr_inflight;
     ctrl->transport_ops->free_request(req);
 }
 
 /* fabric API */
-int nvmf_connect_admin_queue(struct nvmf_queue *queue);
+int gnor_connect_admin_queue(struct gnor_queue *queue);
 /* DOCA Native: GPU Connect for gpu_only IO queues (ch must have gch initialized) */
-int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch);
-int nvmf_reg_read32(struct nvmf_ctrl *ctrl, __u32 offset, __u32 *val);
-int nvmf_reg_read64(struct nvmf_ctrl *ctrl, __u32 offset, __u64 *val);
-int nvmf_reg_write32(struct nvmf_ctrl *ctrl, __u64 offset, __u64 val);
-int nvmf_set_features(struct nvmf_ctrl *ctrl, __u32 feature, __u32 val);
-int nvmf_identify(struct nvmf_ctrl *ctrl, __u8 cns, struct nvme_ns *ns);
-int nvmf_ns_identify(struct nvmf_ctrl *ctrl);
-int nvmf_ns_active_list_identify(struct nvmf_ctrl *ctrl);
-struct nvme_ns *nvmf_ctrl_find_ns(struct nvmf_ctrl *ctrl, unsigned int nsid);
-struct nvmf_request *nvmf_keepalive_async(struct nvmf_queue *queue,
+int gnor_doca_connect_io_queue(struct gnor_queue *queue, struct gnor_channel *ch);
+int gnor_reg_read32(struct gnor_ctrl *ctrl, __u32 offset, __u32 *val);
+int gnor_reg_read64(struct gnor_ctrl *ctrl, __u32 offset, __u64 *val);
+int gnor_reg_write32(struct gnor_ctrl *ctrl, __u64 offset, __u64 val);
+int gnor_set_features(struct gnor_ctrl *ctrl, __u32 feature, __u32 val);
+int gnor_identify(struct gnor_ctrl *ctrl, __u8 cns, struct nvme_ns *ns);
+int gnor_ns_identify(struct gnor_ctrl *ctrl);
+int gnor_ns_active_list_identify(struct gnor_ctrl *ctrl);
+struct nvme_ns *gnor_ctrl_find_ns(struct gnor_ctrl *ctrl, unsigned int nsid);
+struct gnor_request *gnor_keepalive_async(struct gnor_queue *queue,
                                           void (*cb)(unsigned short status, void *opaque),
                                           void *opaque);
 
 /* Host admin queue maintenance (qid 0 only). */
-void nvmf_admin_queue_init(struct nvmf_queue *queue);
+void gnor_admin_queue_init(struct gnor_queue *queue);
 
 /* queue API */
-int nvmf_queue_thread_start(struct nvmf_queue *queue);
-int nvmf_queue_init(struct nvmf_queue *queue, struct nvmf_ctrl *ctrl, unsigned int qid);
-int nvmf_queue_release(struct nvmf_queue *queue);
-int nvmf_queue_timer_new(struct nvmf_queue *queue,
-                         void (*func)(struct nvmf_queue_timer *timer, void *arg), void *arg,
+int gnor_queue_thread_start(struct gnor_queue *queue);
+int gnor_queue_init(struct gnor_queue *queue, struct gnor_ctrl *ctrl, unsigned int qid);
+int gnor_queue_release(struct gnor_queue *queue);
+int gnor_queue_timer_new(struct gnor_queue *queue,
+                         void (*func)(struct gnor_queue_timer *timer, void *arg), void *arg,
                          uint64_t timeout_ms);
-void nvmf_queue_timer_mod(struct nvmf_queue_timer *timer, uint64_t timeout_ms);
-int nvmf_queue_call_function(struct nvmf_queue *queue, int (*func)(void *arg), void *arg);
-__u16 nvmf_queue_req_get_tag(struct nvmf_request *req);
-struct nvmf_request *nvmf_queue_req_by_tag(struct nvmf_queue *queue, __u16 tag);
-struct nvmf_request *nvmf_queue_grab_req(struct nvmf_queue *queue);
-int nvmf_queue_req(struct nvmf_queue *queue, struct nvmf_request *req);
-int nvmf_queue_do_req(struct nvmf_request *req);
-int nvmf_queue_wait_state(struct nvmf_queue *queue, int state, int timeout_ms);
-int nvmf_queue_teardown(struct nvmf_queue *queue);
-int nvmf_queue_restart(struct nvmf_queue *queue);
-int nvmf_queue_set_event(struct nvmf_queue *queue, int fd,
-                         int (*pollin_cb)(struct nvmf_queue *queue, short event),
-                         int (*pollout_cb)(struct nvmf_queue *queue, short event));
-int nvmf_queue_set_error(void *arg);
-void nvmf_queue_retransfer_save(struct nvmf_queue *queue);
-void nvmf_queue_retransfer_restore(struct nvmf_queue *queue);
+void gnor_queue_timer_mod(struct gnor_queue_timer *timer, uint64_t timeout_ms);
+int gnor_queue_call_function(struct gnor_queue *queue, int (*func)(void *arg), void *arg);
+__u16 gnor_queue_req_get_tag(struct gnor_request *req);
+struct gnor_request *gnor_queue_req_by_tag(struct gnor_queue *queue, __u16 tag);
+struct gnor_request *gnor_queue_grab_req(struct gnor_queue *queue);
+int gnor_queue_req(struct gnor_queue *queue, struct gnor_request *req);
+int gnor_queue_do_req(struct gnor_request *req);
+int gnor_queue_wait_state(struct gnor_queue *queue, int state, int timeout_ms);
+int gnor_queue_teardown(struct gnor_queue *queue);
+int gnor_queue_restart(struct gnor_queue *queue);
+int gnor_queue_set_event(struct gnor_queue *queue, int fd,
+                         int (*pollin_cb)(struct gnor_queue *queue, short event),
+                         int (*pollout_cb)(struct gnor_queue *queue, short event));
+int gnor_queue_set_error(void *arg);
+void gnor_queue_retransfer_save(struct gnor_queue *queue);
+void gnor_queue_retransfer_restore(struct gnor_queue *queue);
 
-static inline bool nvmf_queue_is_idle(struct nvmf_queue *queue)
+static inline bool gnor_queue_is_idle(struct gnor_queue *queue)
 {
     return llist_empty(&queue->queueing) && (!__atomic_load_n(&queue->pending, __ATOMIC_SEQ_CST));
 }
 
-static inline void nvmf_queue_req_inflight(struct nvmf_request *req)
+static inline void gnor_queue_req_inflight(struct gnor_request *req)
 {
     list_add_tail(&req->node, &req->queue->inflight);
 }
 
-static inline void nvmf_queue_req_finish(struct nvmf_request *req)
+static inline void gnor_queue_req_finish(struct gnor_request *req)
 {
     /* to make sure delete from inflight list */
     list_del_init(&req->node);
 }
 
-static inline int nvmf_queue_state_get(struct nvmf_queue *queue)
+static inline int gnor_queue_state_get(struct gnor_queue *queue)
 {
     return __atomic_load_n(&queue->state, __ATOMIC_SEQ_CST);
 }
 
-static inline void nvmf_queue_state_set(struct nvmf_queue *queue, int val)
+static inline void gnor_queue_state_set(struct gnor_queue *queue, int val)
 {
     __atomic_store_n(&queue->state, val, __ATOMIC_SEQ_CST);
 }
 
-#endif /* _LIBNVMF_PRIVATE_ */
+#endif /* _LIBGNOR_PRIVATE_ */

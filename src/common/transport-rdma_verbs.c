@@ -4,7 +4,7 @@
  */
 
 #include "internal/nvme-rdma-internal.h"
-#include "internal/nvmf-private.h"
+#include "internal/gnor-private.h"
 #include "internal/log.h"
 #include "internal/utils.h"
 
@@ -23,7 +23,7 @@
 #include <unistd.h>
 #include <rdma/rdma_cma.h>
 
-int nvmf_rdma_recv_cqe(struct nvmf_rdma_queue *rdma_queue, struct nvme_completion *cqe)
+int gnor_rdma_recv_cqe(struct gnor_rdma_queue *rdma_queue, struct nvme_completion *cqe)
 {
     struct ibv_recv_wr recv_wr = {0}, *bad_wr;
     struct ibv_sge sge;
@@ -42,7 +42,7 @@ int nvmf_rdma_recv_cqe(struct nvmf_rdma_queue *rdma_queue, struct nvme_completio
 
 /* ========== Shared Verbs queue creation / connection ========== */
 
-static int nvmf_rdma_queue_addr_handler(struct nvmf_rdma_queue *rdma_queue,
+static int gnor_rdma_queue_addr_handler(struct gnor_rdma_queue *rdma_queue,
                                         struct rdma_cm_id *cm_id)
 {
     bool busy_poll = rdma_queue->queue->ctrl->opts->rdma_busy_poll;
@@ -64,7 +64,7 @@ static int nvmf_rdma_queue_addr_handler(struct nvmf_rdma_queue *rdma_queue,
             log_error("queue[%d] ibv_create_comp_channel failed, %m\n", rdma_queue->queue->qid);
             goto pd_error;
         }
-        nvmf_set_nonblock(rdma_queue->comp_channel->fd);
+        gnor_set_nonblock(rdma_queue->comp_channel->fd);
     }
 
     rdma_queue->cq = ibv_create_cq(cm_id->verbs, rdma_queue->queue->qsize * 2, rdma_queue,
@@ -91,7 +91,7 @@ pd_error:
     return -EIO;
 }
 
-static int nvmf_rdma_queue_route_handler(struct nvmf_rdma_queue *rdma_queue,
+static int gnor_rdma_queue_route_handler(struct gnor_rdma_queue *rdma_queue,
                                          struct rdma_cm_id *cm_id)
 {
     struct ibv_qp_init_attr init_attr = {0};
@@ -144,7 +144,7 @@ static int nvmf_rdma_queue_route_handler(struct nvmf_rdma_queue *rdma_queue,
     return 0;
 }
 
-static int nvmf_rdma_queue_established_handler(struct nvmf_rdma_queue *rdma_queue,
+static int gnor_rdma_queue_established_handler(struct gnor_rdma_queue *rdma_queue,
                                                struct rdma_cm_id *cm_id)
 {
     (void)cm_id;
@@ -152,7 +152,7 @@ static int nvmf_rdma_queue_established_handler(struct nvmf_rdma_queue *rdma_queu
     return 0;
 }
 
-static int nvmf_rdma_cma_handler(struct nvmf_rdma_queue *rdma_queue, struct rdma_cm_id *cm_id,
+static int gnor_rdma_cma_handler(struct gnor_rdma_queue *rdma_queue, struct rdma_cm_id *cm_id,
                                  struct rdma_cm_event *event)
 {
     int ret = 0;
@@ -161,13 +161,13 @@ static int nvmf_rdma_cma_handler(struct nvmf_rdma_queue *rdma_queue, struct rdma
               event->event, rdma_event_str(event->event), event->status);
     switch (event->event) {
     case RDMA_CM_EVENT_ADDR_RESOLVED:
-        ret = nvmf_rdma_queue_addr_handler(rdma_queue, cm_id);
+        ret = gnor_rdma_queue_addr_handler(rdma_queue, cm_id);
         break;
     case RDMA_CM_EVENT_ROUTE_RESOLVED:
-        ret = nvmf_rdma_queue_route_handler(rdma_queue, cm_id);
+        ret = gnor_rdma_queue_route_handler(rdma_queue, cm_id);
         break;
     case RDMA_CM_EVENT_ESTABLISHED:
-        ret = nvmf_rdma_queue_established_handler(rdma_queue, cm_id);
+        ret = gnor_rdma_queue_established_handler(rdma_queue, cm_id);
         break;
     case RDMA_CM_EVENT_ADDR_ERROR:
     case RDMA_CM_EVENT_ROUTE_ERROR:
@@ -194,9 +194,9 @@ static int nvmf_rdma_cma_handler(struct nvmf_rdma_queue *rdma_queue, struct rdma
     return ret;
 }
 
-static int nvmf_rdma_cm_event(struct nvmf_queue *queue, short revents)
+static int gnor_rdma_cm_event(struct gnor_queue *queue, short revents)
 {
-    struct nvmf_rdma_queue *rdma_queue = (struct nvmf_rdma_queue *)queue->priv;
+    struct gnor_rdma_queue *rdma_queue = (struct gnor_rdma_queue *)queue->priv;
     struct rdma_event_channel *channel = rdma_queue->cma_channel;
     struct rdma_cm_event *event;
     int ret = 0;
@@ -204,7 +204,7 @@ static int nvmf_rdma_cm_event(struct nvmf_queue *queue, short revents)
     (void)revents;
     log_trace();
     while (rdma_get_cm_event(channel, &event) == 0) {
-        ret = nvmf_rdma_cma_handler(rdma_queue, rdma_queue->cm_id, event);
+        ret = gnor_rdma_cma_handler(rdma_queue, rdma_queue->cm_id, event);
         rdma_ack_cm_event(event);
 
         if (ret) {
@@ -220,10 +220,10 @@ static int nvmf_rdma_cm_event(struct nvmf_queue *queue, short revents)
     return ret;
 }
 
-static int nvmf_rdma_initialize_connection(struct nvmf_rdma_queue *rdma_queue)
+static int gnor_rdma_initialize_connection(struct gnor_rdma_queue *rdma_queue)
 {
-    struct nvmf_queue *queue = rdma_queue->queue;
-    struct nvmf_ctrl_options *opts;
+    struct gnor_queue *queue = rdma_queue->queue;
+    struct gnor_ctrl_options *opts;
     struct sockaddr_storage taddr;
     struct addrinfo *res = NULL;
     int ret;
@@ -234,9 +234,9 @@ static int nvmf_rdma_initialize_connection(struct nvmf_rdma_queue *rdma_queue)
         return -errno;
     }
 
-    nvmf_set_nonblock(rdma_queue->cma_channel->fd);
+    gnor_set_nonblock(rdma_queue->cma_channel->fd);
 
-    nvmf_queue_set_event(rdma_queue->queue, rdma_queue->cma_channel->fd, nvmf_rdma_cm_event, NULL);
+    gnor_queue_set_event(rdma_queue->queue, rdma_queue->cma_channel->fd, gnor_rdma_cm_event, NULL);
 
     if (rdma_create_id(rdma_queue->cma_channel, &rdma_queue->cm_id, (void *)rdma_queue,
                        RDMA_PS_TCP)) {
@@ -269,7 +269,7 @@ static int nvmf_rdma_initialize_connection(struct nvmf_rdma_queue *rdma_queue)
         goto fail;
     }
 
-    return nvmf_queue_wait_state(rdma_queue->queue, QUEUE_STATE_READY, 5000);
+    return gnor_queue_wait_state(rdma_queue->queue, QUEUE_STATE_READY, 5000);
 
 fail:
     if (rdma_queue->cm_id) {
@@ -283,9 +283,9 @@ fail:
     return ret;
 }
 
-static int nvmf_rdma_queue_buffer_setup(struct nvmf_rdma_queue *rdma_queue)
+static int gnor_rdma_queue_buffer_setup(struct gnor_rdma_queue *rdma_queue)
 {
-    struct nvmf_queue *queue = rdma_queue->queue;
+    struct gnor_queue *queue = rdma_queue->queue;
     struct nvme_completion *cqe;
     void *addr;
     size_t length;
@@ -315,7 +315,7 @@ static int nvmf_rdma_queue_buffer_setup(struct nvmf_rdma_queue *rdma_queue)
               queue->qid, rdma_queue->data_mr->lkey, rdma_queue->data_mr->rkey, addr, length);
 
     rdma_queue->cqes =
-        (struct nvme_completion *)nvmf_calloc(sizeof(struct nvme_completion), queue->qsize);
+        (struct nvme_completion *)gnor_calloc(sizeof(struct nvme_completion), queue->qsize);
     addr = rdma_queue->cqes;
     length = sizeof(struct nvme_completion) * queue->qsize;
     access = IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_READ | IBV_ACCESS_REMOTE_WRITE;
@@ -329,21 +329,21 @@ static int nvmf_rdma_queue_buffer_setup(struct nvmf_rdma_queue *rdma_queue)
 
     for (i = 0; i < rdma_queue->queue->qsize; i++) {
         cqe = rdma_queue->cqes + i;
-        if (nvmf_rdma_recv_cqe(rdma_queue, cqe)) {
+        if (gnor_rdma_recv_cqe(rdma_queue, cqe)) {
             log_error("queue[%d] ibv_post_recv failed, %m\n", rdma_queue->queue->qid);
             return -errno;
         }
     }
 
     if (rdma_queue->comp_channel) {
-        nvmf_queue_set_event(rdma_queue->queue, rdma_queue->comp_channel->fd, nvmf_rdma_cq_event,
+        gnor_queue_set_event(rdma_queue->queue, rdma_queue->comp_channel->fd, gnor_rdma_cq_event,
                              NULL);
     }
 
     return 0;
 }
 
-static int nvmf_rdma_free_resource(struct nvmf_rdma_queue *rdma_queue)
+static int gnor_rdma_free_resource(struct gnor_rdma_queue *rdma_queue)
 {
     struct rdma_cm_id *cm_id;
     struct rdma_event_channel *cma_channel;
@@ -352,9 +352,9 @@ static int nvmf_rdma_free_resource(struct nvmf_rdma_queue *rdma_queue)
 
     if (rdma_queue->cq) {
         if (rdma_queue->comp_channel) {
-            nvmf_rdma_cq_event(rdma_queue->queue, POLLIN);
+            gnor_rdma_cq_event(rdma_queue->queue, POLLIN);
             ibv_ack_cq_events(rdma_queue->cq, rdma_queue->cq_events);
-            nvmf_queue_set_event(rdma_queue->queue, rdma_queue->comp_channel->fd, NULL, NULL);
+            gnor_queue_set_event(rdma_queue->queue, rdma_queue->comp_channel->fd, NULL, NULL);
         }
         ibv_destroy_cq(rdma_queue->cq);
         rdma_queue->cq = NULL;
@@ -365,9 +365,9 @@ static int nvmf_rdma_free_resource(struct nvmf_rdma_queue *rdma_queue)
 
     if (cm_id) {
         rdma_disconnect(cm_id);
-        nvmf_queue_wait_state(rdma_queue->queue, QUEUE_STATE_DYING, 2000);
+        gnor_queue_wait_state(rdma_queue->queue, QUEUE_STATE_DYING, 2000);
         if (cma_channel) {
-            nvmf_queue_set_event(rdma_queue->queue, cma_channel->fd, NULL, NULL);
+            gnor_queue_set_event(rdma_queue->queue, cma_channel->fd, NULL, NULL);
         }
         rdma_destroy_qp(cm_id);
         rdma_queue->cm_id = NULL;
@@ -409,9 +409,9 @@ static int nvmf_rdma_free_resource(struct nvmf_rdma_queue *rdma_queue)
     return 0;
 }
 
-int nvmf_rdma_verbs_create_queue(struct nvmf_queue *queue)
+int gnor_rdma_verbs_create_queue(struct gnor_queue *queue)
 {
-    struct nvmf_rdma_queue *rdma_queue;
+    struct gnor_rdma_queue *rdma_queue;
     int ret = 0;
     const int qsize = NVME_AQ_DEPTH, pages = 2;
 
@@ -420,7 +420,7 @@ int nvmf_rdma_verbs_create_queue(struct nvmf_queue *queue)
     }
 
     log_trace();
-    rdma_queue = nvmf_calloc(1, sizeof(*rdma_queue));
+    rdma_queue = gnor_calloc(1, sizeof(*rdma_queue));
     if (!rdma_queue) {
         return -ENOMEM;
     }
@@ -429,14 +429,14 @@ int nvmf_rdma_verbs_create_queue(struct nvmf_queue *queue)
     queue->priv = rdma_queue;
     log_debug("queue[%d] qsize %d, pages %d\n", queue->qid, qsize, pages);
     queue->qsize = qsize;
-    queue->slab_req = slab_create("", sizeof(struct nvmf_request), qsize);
+    queue->slab_req = slab_create("", sizeof(struct gnor_request), qsize);
     if (!queue->slab_req) {
         log_error("queue[%d] slab_create for request failed, %m\n", queue->qid);
         ret = -ENOMEM;
         goto free_queue;
     }
 
-    rdma_queue->slab_priv = slab_create("", sizeof(struct nvmf_rdma_priv), qsize);
+    rdma_queue->slab_priv = slab_create("", sizeof(struct gnor_rdma_priv), qsize);
     if (!rdma_queue->slab_priv) {
         log_error("queue[%d] slab_create for private data failed, %m\n", queue->qid);
         ret = -ENOMEM;
@@ -456,14 +456,14 @@ int nvmf_rdma_verbs_create_queue(struct nvmf_queue *queue)
              buddy_nmemb(rdma_queue->buddy),
              (size_t)buddy_size(rdma_queue->buddy) * buddy_nmemb(rdma_queue->buddy));
 
-    ret = nvmf_rdma_initialize_connection(rdma_queue);
+    ret = gnor_rdma_initialize_connection(rdma_queue);
     if (ret < 0) {
         goto free_priv;
     }
 
-    ret = nvmf_rdma_queue_buffer_setup(rdma_queue);
+    ret = gnor_rdma_queue_buffer_setup(rdma_queue);
     if (ret < 0) {
-        nvmf_rdma_free_resource(rdma_queue);
+        gnor_rdma_free_resource(rdma_queue);
         goto free_priv;
     }
 
@@ -474,26 +474,26 @@ free_priv:
 free_slab:
     slab_destroy(queue->slab_req);
 free_queue:
-    nvmf_free(rdma_queue);
+    gnor_free(rdma_queue);
     queue->priv = NULL;
     return ret;
 }
 
-int nvmf_rdma_verbs_release_queue(struct nvmf_queue *queue)
+int gnor_rdma_verbs_release_queue(struct gnor_queue *queue)
 {
     if (!queue || queue->qid != 0 || queue->gpu_only) {
         return -EINVAL;
     }
 
-    struct nvmf_rdma_queue *rdma_queue = (struct nvmf_rdma_queue *)queue->priv;
+    struct gnor_rdma_queue *rdma_queue = (struct gnor_rdma_queue *)queue->priv;
     int ret = 0;
 
     log_trace();
 
-    nvmf_rdma_free_resource(rdma_queue);
+    gnor_rdma_free_resource(rdma_queue);
 
     if (rdma_queue->cqes) {
-        nvmf_free(rdma_queue->cqes);
+        gnor_free(rdma_queue->cqes);
         rdma_queue->cqes = NULL;
     }
 
@@ -513,30 +513,30 @@ int nvmf_rdma_verbs_release_queue(struct nvmf_queue *queue)
     }
 
 
-    nvmf_free(rdma_queue);
+    gnor_free(rdma_queue);
     queue->priv = NULL;
 
     return ret;
 }
 
-int nvmf_rdma_verbs_restart_queue(struct nvmf_queue *queue)
+int gnor_rdma_verbs_restart_queue(struct gnor_queue *queue)
 {
     if (!queue || queue->qid != 0 || queue->gpu_only) {
         return -EINVAL;
     }
 
-    struct nvmf_rdma_queue *rdma_queue = (struct nvmf_rdma_queue *)queue->priv;
+    struct gnor_rdma_queue *rdma_queue = (struct gnor_rdma_queue *)queue->priv;
     int ret;
 
     log_debug("queue[%d] restart rdma queue\n", queue->qid);
-    nvmf_rdma_free_resource(rdma_queue);
+    gnor_rdma_free_resource(rdma_queue);
 
-    ret = nvmf_rdma_initialize_connection(rdma_queue);
+    ret = gnor_rdma_initialize_connection(rdma_queue);
     if (ret < 0) {
         return ret;
     }
 
-    ret = nvmf_rdma_queue_buffer_setup(rdma_queue);
+    ret = gnor_rdma_queue_buffer_setup(rdma_queue);
     if (ret < 0) {
         return ret;
     }
@@ -546,11 +546,11 @@ int nvmf_rdma_verbs_restart_queue(struct nvmf_queue *queue)
 
 /* ========== CQ completion handling ========== */
 
-int nvmf_rdma_cq_handle_recv(struct nvmf_queue *queue, struct nvmf_rdma_queue *rdma_queue,
+int gnor_rdma_cq_handle_recv(struct gnor_queue *queue, struct gnor_rdma_queue *rdma_queue,
                                     struct nvme_completion *cqe)
 {
-    struct nvmf_request *req;
-    struct nvmf_rdma_priv *priv;
+    struct gnor_request *req;
+    struct gnor_rdma_priv *priv;
     __u16 tag = cqe->command_id;
 
     log_debug("queue[%d] handle rsp, result: 0x%lx, tag[0x%x] sq_head: %d, sq_id: %d, "
@@ -558,7 +558,7 @@ int nvmf_rdma_cq_handle_recv(struct nvmf_queue *queue, struct nvmf_rdma_queue *r
               queue->qid, (unsigned long)le64toh(cqe->result.u64), cqe->command_id,
               le16toh(cqe->sq_head), le16toh(cqe->sq_id), cqe->command_id, le16toh(cqe->status));
 
-    req = nvmf_queue_req_by_tag(queue, tag);
+    req = gnor_queue_req_by_tag(queue, tag);
     if (!req) {
         /* TODO need reset controller */
         log_error("queue[%d] tag[0x%x] invalid tag from controller\n", queue->qid, tag);
@@ -566,29 +566,29 @@ int nvmf_rdma_cq_handle_recv(struct nvmf_queue *queue, struct nvmf_rdma_queue *r
         return 0;
     }
 
-    nvmf_request_set_lat(req, REQ_WC_RECV);
+    gnor_request_set_lat(req, REQ_WC_RECV);
     /* copy pdu to request body */
-    priv = (struct nvmf_rdma_priv *)req->priv;
+    priv = (struct gnor_rdma_priv *)req->priv;
     priv->cqe = *cqe;
 
     /* Return admin command data to the host caller. */
     if (!nvme_is_write(req->cmd)) {
-        nvmf_buf_to_iov(req->iovs, req->iovcnt, priv->data);
+        gnor_buf_to_iov(req->iovs, req->iovcnt, priv->data);
     }
 
-    nvmf_request_set_lat(req, REQ_COMPLETE);
-    nvmf_queue_req_finish(req);
+    gnor_request_set_lat(req, REQ_COMPLETE);
+    gnor_queue_req_finish(req);
 
     if (req->cb) {
         req->cb(req, req->opaque);
     }
 
-    nvmf_req_set_done(req, true);
+    gnor_req_set_done(req, true);
 
     return 0;
 }
 
-int nvmf_rdma_cq_event_handler(struct nvmf_queue *queue, struct nvmf_rdma_queue *rdma_queue)
+int gnor_rdma_cq_event_handler(struct gnor_queue *queue, struct gnor_rdma_queue *rdma_queue)
 {
     struct ibv_wc wc;
     struct nvme_completion *cqe;
@@ -616,9 +616,9 @@ int nvmf_rdma_cq_event_handler(struct nvmf_queue *queue, struct nvmf_rdma_queue 
             log_error("queue[%d] status = 0x%x (%s), opcode = 0x%x (%s), wr_id = %p, vendor_err = 0x%x, qp_num = 0x%x\n",
                       queue->qid, wc.status, ibv_wc_status_str(wc.status), wc.opcode, opcode_str,
                       (void *)wc.wr_id, wc.vendor_err, wc.qp_num);
-            nvmf_queue_set_error(queue);
-            nvmf_ctrl_set_reset(queue->ctrl, true);
-            nvmf_ctrl_kick(queue->ctrl);
+            gnor_queue_set_error(queue);
+            gnor_ctrl_set_reset(queue->ctrl, true);
+            gnor_ctrl_kick(queue->ctrl);
             return -1;
         }
 
@@ -628,8 +628,8 @@ int nvmf_rdma_cq_event_handler(struct nvmf_queue *queue, struct nvmf_rdma_queue 
             break;
         case IBV_WC_RECV:
             cqe = (struct nvme_completion *)wc.wr_id;
-            nvmf_rdma_cq_handle_recv(queue, rdma_queue, cqe);
-            if (nvmf_rdma_recv_cqe(rdma_queue, cqe)) {
+            gnor_rdma_cq_handle_recv(queue, rdma_queue, cqe);
+            if (gnor_rdma_recv_cqe(rdma_queue, cqe)) {
                 log_error("queue[%d] ibv_post_recv failed, %m\n", rdma_queue->queue->qid);
                 return -errno;
             }
@@ -642,9 +642,9 @@ int nvmf_rdma_cq_event_handler(struct nvmf_queue *queue, struct nvmf_rdma_queue 
     return 0;
 }
 
-int nvmf_rdma_cq_event(struct nvmf_queue *queue, short revents)
+int gnor_rdma_cq_event(struct gnor_queue *queue, short revents)
 {
-    struct nvmf_rdma_queue *rdma_queue = (struct nvmf_rdma_queue *)queue->priv;
+    struct gnor_rdma_queue *rdma_queue = (struct gnor_rdma_queue *)queue->priv;
     struct ibv_cq *ev_cq;
     void *ev_ctx;
 
@@ -675,42 +675,42 @@ int nvmf_rdma_cq_event(struct nvmf_queue *queue, short revents)
         rdma_queue->cq_events = 0;
     }
 
-    nvmf_rdma_cq_event_handler(queue, rdma_queue);
+    gnor_rdma_cq_event_handler(queue, rdma_queue);
 
     return 0;
 }
 
-int nvmf_rdma_queue_event(struct nvmf_queue *queue)
+int gnor_rdma_queue_event(struct gnor_queue *queue)
 {
     if (!queue || queue->qid != 0 || queue->gpu_only) {
         return -EINVAL;
     }
 
-    struct nvmf_rdma_queue *rdma_queue = (struct nvmf_rdma_queue *)queue->priv;
+    struct gnor_rdma_queue *rdma_queue = (struct gnor_rdma_queue *)queue->priv;
 
     if (!rdma_queue || !rdma_queue->cq) {
         return 0;
     }
 
-    return nvmf_rdma_cq_event_handler(queue, rdma_queue);
+    return gnor_rdma_cq_event_handler(queue, rdma_queue);
 }
 
-struct nvmf_request *nvmf_rdma_alloc_request(struct nvmf_queue *queue)
+struct gnor_request *gnor_rdma_alloc_request(struct gnor_queue *queue)
 {
     if (!queue || queue->qid != 0 || queue->gpu_only) {
         return NULL;
     }
 
-    struct nvmf_rdma_queue *rdma_queue = (struct nvmf_rdma_queue *)queue->priv;
-    struct nvmf_request *req;
-    struct nvmf_rdma_priv *priv;
+    struct gnor_rdma_queue *rdma_queue = (struct gnor_rdma_queue *)queue->priv;
+    struct gnor_request *req;
+    struct gnor_rdma_priv *priv;
 
-    req = (struct nvmf_request *)slab_alloc(queue->slab_req);
+    req = (struct gnor_request *)slab_alloc(queue->slab_req);
     if (!req) {
         return NULL;
     }
 
-    priv = (struct nvmf_rdma_priv *)slab_alloc(rdma_queue->slab_priv);
+    priv = (struct gnor_rdma_priv *)slab_alloc(rdma_queue->slab_priv);
     assert(priv); /* it should not happen */
 
     memset(req, 0x00, sizeof(*req));
@@ -723,16 +723,16 @@ struct nvmf_request *nvmf_rdma_alloc_request(struct nvmf_queue *queue)
     return req;
 }
 
-void nvmf_rdma_free_request(struct nvmf_request *req)
+void gnor_rdma_free_request(struct gnor_request *req)
 {
-    struct nvmf_rdma_queue *rdma_queue = (struct nvmf_rdma_queue *)req->queue->priv;
-    struct nvmf_rdma_priv *priv = (struct nvmf_rdma_priv *)req->priv;
+    struct gnor_rdma_queue *rdma_queue = (struct gnor_rdma_queue *)req->queue->priv;
+    struct gnor_rdma_priv *priv = (struct gnor_rdma_priv *)req->priv;
     log_trace();
 
     if (priv->data_size) {
         if (priv->data_mr) {
             ibv_dereg_mr(priv->data_mr);
-            nvmf_free(priv->data);
+            gnor_free(priv->data);
         } else {
             buddy_free(rdma_queue->buddy, priv->data);
         }
@@ -742,7 +742,7 @@ void nvmf_rdma_free_request(struct nvmf_request *req)
     slab_free(req->queue->slab_req, req);
 }
 
-static inline int nvme_rdma_set_sg_null(struct nvmf_ctrl *ctrl, struct nvme_command *cmd)
+static inline int nvme_rdma_set_sg_null(struct gnor_ctrl *ctrl, struct nvme_command *cmd)
 {
     struct nvme_keyed_sgl_desc *sg = &cmd->common.dptr.ksgl;
 
@@ -755,12 +755,12 @@ static inline int nvme_rdma_set_sg_null(struct nvmf_ctrl *ctrl, struct nvme_comm
     return 0;
 }
 
-static inline int nvme_rdma_set_sg_host_data(struct nvmf_ctrl *ctrl, struct nvmf_request *req,
-                                             struct nvmf_rdma_queue *rdma_queue,
+static inline int nvme_rdma_set_sg_host_data(struct gnor_ctrl *ctrl, struct gnor_request *req,
+                                             struct gnor_rdma_queue *rdma_queue,
                                              struct nvme_command *cmd)
 {
     struct nvme_keyed_sgl_desc *sg = &cmd->common.dptr.ksgl;
-    struct nvmf_rdma_priv *priv = (struct nvmf_rdma_priv *)req->priv;
+    struct gnor_rdma_priv *priv = (struct gnor_rdma_priv *)req->priv;
     struct ibv_mr *data_mr = rdma_queue->data_mr;
 
     if (priv->data_mr) {
@@ -778,10 +778,10 @@ static inline int nvme_rdma_set_sg_host_data(struct nvmf_ctrl *ctrl, struct nvmf
     return 0;
 }
 
-static inline int nvmf_rdma_map_data(struct nvmf_request *req, struct nvmf_rdma_queue *rdma_queue,
+static inline int gnor_rdma_map_data(struct gnor_request *req, struct gnor_rdma_queue *rdma_queue,
                                      size_t data_len)
 {
-    struct nvmf_ctrl *ctrl = rdma_queue->queue->ctrl;
+    struct gnor_ctrl *ctrl = rdma_queue->queue->ctrl;
     struct nvme_command *cmd = req->cmd;
     int ret;
 
@@ -796,7 +796,7 @@ static inline int nvmf_rdma_map_data(struct nvmf_request *req, struct nvmf_rdma_
     return ret;
 }
 
-int nvmf_rdma_queue_request(struct nvmf_request *req, struct iovec *iovs, int iovcnt)
+int gnor_rdma_queue_request(struct gnor_request *req, struct iovec *iovs, int iovcnt)
 {
     if (!req || !req->queue || req->queue->qid != 0 || req->queue->gpu_only) {
         return -ENOTSUP;
@@ -804,36 +804,36 @@ int nvmf_rdma_queue_request(struct nvmf_request *req, struct iovec *iovs, int io
 
     log_trace();
 
-    assert(iovcnt < NVMF_MAX_IOV);
+    assert(iovcnt < GNOR_MAX_IOV);
     req->iovcnt = iovcnt;
     req->iovs = iovs;
 
-    nvmf_queue_req(req->queue, req);
+    gnor_queue_req(req->queue, req);
 
     return 0;
 }
 
 /* Admin capsules use a single command SGE and keyed SGLs for data. */
-static int nvmf_rdma_queue_send(struct nvmf_queue *queue)
+static int gnor_rdma_queue_send(struct gnor_queue *queue)
 {
-    struct nvmf_request *req;
-    struct nvmf_rdma_priv *priv;
+    struct gnor_request *req;
+    struct gnor_rdma_priv *priv;
     struct ibv_sge sge;
     struct ibv_send_wr send_wr, *bad_wr;
-    struct nvmf_rdma_queue *rdma_queue = (struct nvmf_rdma_queue *)queue->priv;
+    struct gnor_rdma_queue *rdma_queue = (struct gnor_rdma_queue *)queue->priv;
     int access = IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_READ | IBV_ACCESS_REMOTE_WRITE;
 
     while (1) {
-        req = nvmf_queue_grab_req(queue);
+        req = gnor_queue_grab_req(queue);
         if (!req) {
             return 0;
         }
 
-        req->tag = nvmf_queue_req_get_tag(req);
+        req->tag = gnor_queue_req_get_tag(req);
         req->cmd->common.command_id = req->tag;
-        nvmf_queue_req_inflight(req);
+        gnor_queue_req_inflight(req);
         log_debug("queue[%d] sending req %p\n", rdma_queue->queue->qid, req);
-        priv = (struct nvmf_rdma_priv *)req->priv;
+        priv = (struct gnor_rdma_priv *)req->priv;
 
         /* build cmd sge */
         sge.addr = (uint64_t)&priv->cmd;
@@ -841,18 +841,18 @@ static int nvmf_rdma_queue_send(struct nvmf_queue *queue)
         sge.lkey = rdma_queue->cmd_mr->lkey;
 
         /* build data sge */
-        priv->data_size = nvmf_iov_datalen(req->iovs, req->iovcnt);
+        priv->data_size = gnor_iov_datalen(req->iovs, req->iovcnt);
         priv->data_mr = NULL;
         if (priv->data_size) {
             priv->data = buddy_alloc(rdma_queue->buddy, priv->data_size);
             if (!priv->data) {
-                priv->data = nvmf_calloc(1, priv->data_size);
+                priv->data = gnor_calloc(1, priv->data_size);
                 if (!priv->data) {
                     return -ENOMEM;
                 }
                 priv->data_mr = ibv_reg_mr(rdma_queue->pd, priv->data, priv->data_size, access);
                 if (!priv->data_mr) {
-                    nvmf_free(priv->data);
+                    gnor_free(priv->data);
                     priv->data = NULL;
                     return -ENOMEM;
                 }
@@ -860,10 +860,10 @@ static int nvmf_rdma_queue_send(struct nvmf_queue *queue)
         }
 
         if (nvme_is_write(req->cmd)) {
-            nvmf_iov_to_buf(req->iovs, req->iovcnt, priv->data);
+            gnor_iov_to_buf(req->iovs, req->iovcnt, priv->data);
         }
 
-        nvmf_rdma_map_data(req, rdma_queue, priv->data_size);
+        gnor_rdma_map_data(req, rdma_queue, priv->data_size);
 
         memset(&send_wr, 0, sizeof(send_wr));
         send_wr.next = NULL;
@@ -876,16 +876,16 @@ static int nvmf_rdma_queue_send(struct nvmf_queue *queue)
             log_error("queue[%d] ibv_post_send failed, %m\n", rdma_queue->queue->qid);
             return -1;
         }
-        nvmf_request_set_lat(req, REQ_POST_SEND);
+        gnor_request_set_lat(req, REQ_POST_SEND);
     }
 
     return 0;
 }
 
-int nvmf_rdma_process_queue(struct nvmf_queue *queue, short revents)
+int gnor_rdma_process_queue(struct gnor_queue *queue, short revents)
 {
     if (!queue || queue->qid != 0 || queue->gpu_only) {
         return -ENOTSUP;
     }
-    return nvmf_rdma_queue_send(queue);
+    return gnor_rdma_queue_send(queue);
 }

@@ -1,5 +1,5 @@
-#ifndef _LIBNVMF_UTILS_
-#define _LIBNVMF_UTILS_
+#ifndef _LIBGNOR_UTILS_
+#define _LIBGNOR_UTILS_
 #include <stddef.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -11,7 +11,7 @@
 #endif
 
 /* compare macros */
-#define NVMF_MIN(x, y)                                                                             \
+#define GNOR_MIN(x, y)                                                                             \
     ({                                                                                             \
         typeof(x) _x = (x);                                                                        \
         typeof(y) _y = (y);                                                                        \
@@ -19,7 +19,7 @@
         _x < _y ? _x : _y;                                                                         \
     })
 
-#define NVMF_MAX(x, y)                                                                             \
+#define GNOR_MAX(x, y)                                                                             \
     ({                                                                                             \
         typeof(x) _x = (x);                                                                        \
         typeof(y) _y = (y);                                                                        \
@@ -27,10 +27,10 @@
         _x > _y ? _x : _y;                                                                         \
     })
 
-#define min_t(type, a, b) NVMF_MIN(((type)a), ((type)b))
-#define max_t(type, a, b) NVMF_MAX(((type)a), ((type)b))
+#define min_t(type, a, b) GNOR_MIN(((type)a), ((type)b))
+#define max_t(type, a, b) GNOR_MAX(((type)a), ((type)b))
 
-static inline unsigned long nvmf_now_ms(void)
+static inline unsigned long gnor_now_ms(void)
 {
     struct timeval tv;
 
@@ -41,7 +41,7 @@ static inline unsigned long nvmf_now_ms(void)
     return tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
-static inline unsigned long nvmf_now_us(void)
+static inline unsigned long gnor_now_us(void)
 {
     struct timeval tv;
 
@@ -52,14 +52,14 @@ static inline unsigned long nvmf_now_us(void)
     return tv.tv_sec * 1000 * 1000 + tv.tv_usec;
 }
 
-static inline int nvmf_set_nonblock(int fd)
+static inline int gnor_set_nonblock(int fd)
 {
     int flags = fcntl(fd, F_GETFL, 0);
 
     return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
-static inline size_t nvmf_iov_datalen(struct iovec *iovs, int iovcnt)
+static inline size_t gnor_iov_datalen(struct iovec *iovs, int iovcnt)
 {
     size_t datalen = 0;
     int index;
@@ -71,7 +71,7 @@ static inline size_t nvmf_iov_datalen(struct iovec *iovs, int iovcnt)
     return datalen;
 }
 
-static inline size_t nvmf_iov_to_buf(struct iovec *iovs, int iovcnt, char *buf)
+static inline size_t gnor_iov_to_buf(struct iovec *iovs, int iovcnt, char *buf)
 {
     struct iovec *iov;
     size_t datalen = 0;
@@ -86,7 +86,7 @@ static inline size_t nvmf_iov_to_buf(struct iovec *iovs, int iovcnt, char *buf)
     return datalen;
 }
 
-static inline size_t nvmf_buf_to_iov(struct iovec *iovs, int iovcnt, char *buf)
+static inline size_t gnor_buf_to_iov(struct iovec *iovs, int iovcnt, char *buf)
 {
     struct iovec *iov;
     size_t datalen = 0;
@@ -102,7 +102,7 @@ static inline size_t nvmf_buf_to_iov(struct iovec *iovs, int iovcnt, char *buf)
 }
 
 /* Duplicate iovec */
-static inline void nvmf_iov_dup(const struct iovec *src_iovs, struct iovec *dst_iovs,
+static inline void gnor_iov_dup(const struct iovec *src_iovs, struct iovec *dst_iovs,
                                 unsigned int num_iov)
 {
     memcpy(dst_iovs, src_iovs, sizeof(struct iovec) * num_iov);
@@ -110,7 +110,7 @@ static inline void nvmf_iov_dup(const struct iovec *src_iovs, struct iovec *dst_
 
 /* Skip @offset, build from @src_iovs to @dst_iovs of @bytes.
  */
-static inline unsigned int nvmf_iov_copy(struct iovec *src_iovs, unsigned int src_num_iov,
+static inline unsigned int gnor_iov_copy(struct iovec *src_iovs, unsigned int src_num_iov,
                                          unsigned int offset, unsigned int bytes,
                                          struct iovec *dst_iovs)
 {
@@ -157,21 +157,21 @@ static inline unsigned int nvmf_iov_copy(struct iovec *src_iovs, unsigned int sr
 }
 
 #ifdef MALLOC_DEBUG
-#define nvmf_calloc(x, y) _nvmf_calloc(x, y, __func__, __LINE__)
-#define nvmf_malloc(x) _nvmf_malloc(x, __func__, __LINE__)
-#define nvmf_free(x) _nvmf_free(x, __func__, __LINE__)
-#define nvmf_strndup(x, y) _nvmf_strndup(x, y, __func__, __LINE__)
-void nvmf_malloc_init(void);
-void *_nvmf_calloc(size_t nmemb, size_t size, const char *file, int line);
-void *_nvmf_malloc(size_t size, const char *file, int line);
-void _nvmf_free(void *ptr, const char *file, int line);
-char *_nvmf_strndup(const char *s, size_t n, const char *file, int line);
+#define gnor_calloc(x, y) _gnor_calloc(x, y, __func__, __LINE__)
+#define gnor_malloc(x) _gnor_malloc(x, __func__, __LINE__)
+#define gnor_free(x) _gnor_free(x, __func__, __LINE__)
+#define gnor_strndup(x, y) _gnor_strndup(x, y, __func__, __LINE__)
+void gnor_malloc_init(void);
+void *_gnor_calloc(size_t nmemb, size_t size, const char *file, int line);
+void *_gnor_malloc(size_t size, const char *file, int line);
+void _gnor_free(void *ptr, const char *file, int line);
+char *_gnor_strndup(const char *s, size_t n, const char *file, int line);
 #else
-void nvmf_malloc_init(void);
-void *nvmf_calloc(size_t nmemb, size_t size);
-void *nvmf_malloc(size_t size);
-void nvmf_free(void *ptr);
-char *nvmf_strndup(const char *s, size_t n);
+void gnor_malloc_init(void);
+void *gnor_calloc(size_t nmemb, size_t size);
+void *gnor_malloc(size_t size);
+void gnor_free(void *ptr);
+char *gnor_strndup(const char *s, size_t n);
 #endif
 
-#endif /* _LIBNVMF_UTILS_ */
+#endif /* _LIBGNOR_UTILS_ */

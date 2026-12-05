@@ -18,7 +18,7 @@ struct buddy {
 #define IS_POWER_OF_2(x) (!((x) & ((x) - 1)))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 
-/* for debug purpose, re-define them by nvmf_malloc/nvmf_free */
+/* for debug purpose, re-define them by gnor_malloc/gnor_free */
 #define MALLOC malloc
 #define FREE free
 

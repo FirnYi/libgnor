@@ -1,16 +1,16 @@
 #include "internal/log.h"
-#include "internal/nvmf-private.h"
+#include "internal/gnor-private.h"
 #include "internal/utils.h"
-#include "libnvmf/nvmf.h"
+#include "libgnor/gnor.h"
 
 #include <errno.h>
 #include <unistd.h>
 
 /* Each channel owns a GPU-driven I/O queue; qid 0 is host-managed. */
 
-static int nvmf_channel_alloc_io_qid(struct nvmf_ctrl *ctrl)
+static int gnor_channel_alloc_io_qid(struct gnor_ctrl *ctrl)
 {
-    struct nvmf_channel *ch;
+    struct gnor_channel *ch;
     unsigned int qid;
 
     /*
@@ -37,17 +37,17 @@ static int nvmf_channel_alloc_io_qid(struct nvmf_ctrl *ctrl)
     return -EBUSY;
 }
 
-nvmf_channel_t nvmf_channel_create_gpu(nvmf_ctrl_t ctrl)
+gnor_channel_t gnor_channel_create_gpu(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
-    struct nvmf_channel *ch;
-    struct nvmf_queue *queue;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
+    struct gnor_channel *ch;
+    struct gnor_queue *queue;
     int qid, ret;
 
     if (!__ctrl || !__ctrl->opts) {
         return NULL;
     }
-    ch = nvmf_calloc(1, sizeof(*ch));
+    ch = gnor_calloc(1, sizeof(*ch));
     if (!ch) {
         return NULL;
     }
@@ -59,12 +59,12 @@ nvmf_channel_t nvmf_channel_create_gpu(nvmf_ctrl_t ctrl)
     if (__atomic_load_n(&__ctrl->reset, __ATOMIC_SEQ_CST)) {
         goto free_channel;
     }
-    qid = nvmf_channel_alloc_io_qid(__ctrl);
+    qid = gnor_channel_alloc_io_qid(__ctrl);
     if (qid < 0) {
         goto free_channel;
     }
     queue = __ctrl->queues + qid;
-    ret = nvmf_queue_init(queue, __ctrl, (unsigned int)qid);
+    ret = gnor_queue_init(queue, __ctrl, (unsigned int)qid);
     if (ret < 0) {
         goto free_channel;
     }
@@ -74,34 +74,34 @@ nvmf_channel_t nvmf_channel_create_gpu(nvmf_ctrl_t ctrl)
     if (ret < 0) {
         goto stop_queue;
     }
-    ret = nvmf_gpu_channel_init(ch);
+    ret = gnor_gpu_channel_init(ch);
     if (ret < 0) {
         goto stop_queue;
     }
-    ret = nvmf_doca_connect_io_queue(queue, ch);
+    ret = gnor_doca_connect_io_queue(queue, ch);
     if (ret < 0) {
         goto stop_queue;
     }
 
     list_add_tail(&ch->node, &__ctrl->channels);
     pthread_mutex_unlock(&__ctrl->channel_lock);
-    return (nvmf_channel_t)ch;
+    return (gnor_channel_t)ch;
 
 stop_queue:
     /* GPU pools need the DOCA device until their cleanup is complete. */
-    nvmf_gpu_channel_deinit(ch);
-    nvmf_queue_teardown(queue);
-    nvmf_queue_release(queue);
+    gnor_gpu_channel_deinit(ch);
+    gnor_queue_teardown(queue);
+    gnor_queue_release(queue);
 free_channel:
     pthread_mutex_unlock(&__ctrl->channel_lock);
-    nvmf_free(ch);
+    gnor_free(ch);
     return NULL;
 }
 
-void nvmf_channel_destroy(nvmf_channel_t ch)
+void gnor_channel_destroy(gnor_channel_t ch)
 {
-    struct nvmf_channel *__ch = (struct nvmf_channel *)ch;
-    struct nvmf_ctrl *ctrl;
+    struct gnor_channel *__ch = (struct gnor_channel *)ch;
+    struct gnor_ctrl *ctrl;
 
     if (!__ch) {
         return;
@@ -109,12 +109,12 @@ void nvmf_channel_destroy(nvmf_channel_t ch)
     ctrl = __ch->ctrl;
     pthread_mutex_lock(&ctrl->channel_lock);
     /* Keep the qid reserved until all resources have been released. */
-    nvmf_gpu_channel_deinit(__ch);
+    gnor_gpu_channel_deinit(__ch);
     if (__ch->queue) {
-        nvmf_queue_teardown(__ch->queue);
-        nvmf_queue_release(__ch->queue);
+        gnor_queue_teardown(__ch->queue);
+        gnor_queue_release(__ch->queue);
     }
     list_del_init(&__ch->node);
     pthread_mutex_unlock(&ctrl->channel_lock);
-    nvmf_free(__ch);
+    gnor_free(__ch);
 }

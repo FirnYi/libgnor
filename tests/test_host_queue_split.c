@@ -1,6 +1,6 @@
 /* Run with: python3 -m unittest discover -s tests -p test_host_queue_split.py -v */
 #include "internal/nvme-rdma-internal.h"
-#include "libnvmf/nvmf.h"
+#include "libgnor/gnor.h"
 #include <sys/eventfd.h>
 
 #include <assert.h>
@@ -9,11 +9,11 @@
 #include <stdio.h>
 
 /* Replace hardware/Fabrics endpoints; exercise the real queue and dispatch code. */
-static struct nvmf_transport_ops *transport;
+static struct gnor_transport_ops *transport;
 static int verbs_creates, verbs_releases, verbs_restarts;
 static int doca_creates, doca_releases;
 static int backend_result;
-static struct nvmf_request keepalive_req;
+static struct gnor_request keepalive_req;
 static void (*keepalive_cb)(unsigned short, void *);
 static void *keepalive_arg;
 static int keepalive_submits, keepalive_frees;
@@ -22,32 +22,32 @@ static int doca_token[4];
 static bool gpu_pools_live[4];
 static int gpu_init_result, gpu_connect_result, last_channel_fd;
 
-int nvmf_transport_register(struct nvmf_transport_ops *ops)
+int gnor_transport_register(struct gnor_transport_ops *ops)
 {
     transport = ops;
     return 0;
 }
 
-int nvmf_rdma_verbs_create_queue(struct nvmf_queue *queue)
+int gnor_rdma_verbs_create_queue(struct gnor_queue *queue)
 {
     assert(queue->qid == 0 && !queue->gpu_only);
     verbs_creates++;
     return backend_result;
 }
 
-int nvmf_rdma_verbs_release_queue(struct nvmf_queue *queue)
+int gnor_rdma_verbs_release_queue(struct gnor_queue *queue)
 {
     verbs_releases++;
     return backend_result;
 }
 
-int nvmf_rdma_verbs_restart_queue(struct nvmf_queue *queue)
+int gnor_rdma_verbs_restart_queue(struct gnor_queue *queue)
 {
     verbs_restarts++;
     return backend_result;
 }
 
-int nvmf_rdma_doca_create_queue(struct nvmf_queue *queue, void **priv_out)
+int gnor_rdma_doca_create_queue(struct gnor_queue *queue, void **priv_out)
 {
     doca_creates++;
     last_channel_fd = queue->eventfd;
@@ -57,7 +57,7 @@ int nvmf_rdma_doca_create_queue(struct nvmf_queue *queue, void **priv_out)
     return backend_result;
 }
 
-void nvmf_rdma_doca_release_queue(void *priv)
+void gnor_rdma_doca_release_queue(void *priv)
 {
     if (priv) {
         size_t qid = (int *)priv - doca_token;
@@ -66,31 +66,31 @@ void nvmf_rdma_doca_release_queue(void *priv)
     }
 }
 
-int nvmf_rdma_doca_get_gpu_handle(void *priv, struct doca_gpu_dev_rdma **out)
+int gnor_rdma_doca_get_gpu_handle(void *priv, struct doca_gpu_dev_rdma **out)
 {
     return -ENOTSUP;
 }
 
-int nvmf_rdma_doca_get_devices(void *priv, void **dev, void **gpu)
+int gnor_rdma_doca_get_devices(void *priv, void **dev, void **gpu)
 {
     return -ENOTSUP;
 }
 
-int nvmf_rdma_process_queue(struct nvmf_queue *queue, short revents) { return 0; }
-int nvmf_rdma_queue_event(struct nvmf_queue *queue) { return 0; }
-struct nvmf_request *nvmf_rdma_alloc_request(struct nvmf_queue *queue) { return NULL; }
-int nvmf_rdma_queue_request(struct nvmf_request *req, struct iovec *iovs, int iovcnt)
+int gnor_rdma_process_queue(struct gnor_queue *queue, short revents) { return 0; }
+int gnor_rdma_queue_event(struct gnor_queue *queue) { return 0; }
+struct gnor_request *gnor_rdma_alloc_request(struct gnor_queue *queue) { return NULL; }
+int gnor_rdma_queue_request(struct gnor_request *req, struct iovec *iovs, int iovcnt)
 {
     return 0;
 }
 
-void nvmf_rdma_free_request(struct nvmf_request *req)
+void gnor_rdma_free_request(struct gnor_request *req)
 {
     assert(req == &keepalive_req);
     keepalive_frees++;
 }
 
-struct nvmf_request *nvmf_keepalive_async(struct nvmf_queue *queue,
+struct gnor_request *gnor_keepalive_async(struct gnor_queue *queue,
                                          void (*cb)(unsigned short, void *), void *arg)
 {
     keepalive_submits++;
@@ -104,21 +104,21 @@ struct nvmf_request *nvmf_keepalive_async(struct nvmf_queue *queue,
     return &keepalive_req;
 }
 
-struct nvmf_transport_ops *nvmf_transport_lookup(enum nvmf_transport_type type)
+struct gnor_transport_ops *gnor_transport_lookup(enum gnor_transport_type type)
 {
     return transport;
 }
 
 /* Recovery without GPU channels reaches admin Connect; inject an error there. */
-int nvmf_connect_admin_queue(struct nvmf_queue *queue) { return -EIO; }
-int nvmf_identify(struct nvmf_ctrl *ctrl, __u8 cns, struct nvme_ns *ns) { return -EIO; }
-int nvmf_ns_identify(struct nvmf_ctrl *ctrl) { return -EIO; }
-int nvmf_reg_read32(struct nvmf_ctrl *ctrl, __u32 offset, __u32 *val) { return -EIO; }
-int nvmf_reg_read64(struct nvmf_ctrl *ctrl, __u32 offset, __u64 *val) { return -EIO; }
-int nvmf_reg_write32(struct nvmf_ctrl *ctrl, __u64 offset, __u64 val) { return -EIO; }
-int nvmf_set_features(struct nvmf_ctrl *ctrl, __u32 feature, __u32 val) { return -EIO; }
+int gnor_connect_admin_queue(struct gnor_queue *queue) { return -EIO; }
+int gnor_identify(struct gnor_ctrl *ctrl, __u8 cns, struct nvme_ns *ns) { return -EIO; }
+int gnor_ns_identify(struct gnor_ctrl *ctrl) { return -EIO; }
+int gnor_reg_read32(struct gnor_ctrl *ctrl, __u32 offset, __u32 *val) { return -EIO; }
+int gnor_reg_read64(struct gnor_ctrl *ctrl, __u32 offset, __u64 *val) { return -EIO; }
+int gnor_reg_write32(struct gnor_ctrl *ctrl, __u64 offset, __u64 val) { return -EIO; }
+int gnor_set_features(struct gnor_ctrl *ctrl, __u32 feature, __u32 val) { return -EIO; }
 
-int nvmf_gpu_channel_init(struct nvmf_channel *ch)
+int gnor_gpu_channel_init(struct gnor_channel *ch)
 {
     assert(ch->queue->gpu_only && !ch->queue->thread_started);
     if (gpu_init_result == 0) {
@@ -128,7 +128,7 @@ int nvmf_gpu_channel_init(struct nvmf_channel *ch)
     return gpu_init_result;
 }
 
-void nvmf_gpu_channel_deinit(struct nvmf_channel *ch)
+void gnor_gpu_channel_deinit(struct gnor_channel *ch)
 {
     if (ch->priv) {
         /* Pool cleanup must happen before releasing the DOCA device. */
@@ -138,7 +138,7 @@ void nvmf_gpu_channel_deinit(struct nvmf_channel *ch)
     }
 }
 
-int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch)
+int gnor_doca_connect_io_queue(struct gnor_queue *queue, struct gnor_channel *ch)
 {
     assert(queue->gpu_only && gpu_pools_live[queue->qid]);
     return gpu_connect_result;
@@ -146,24 +146,24 @@ int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch
 
 static void test_admin_boundary(void)
 {
-    struct nvmf_queue cpu = {.qid = 1};
-    struct nvmf_queue gpu = {.qid = 1, .gpu_only = true};
-    struct nvmf_queue invalid_admin = {.qid = 0, .gpu_only = true};
-    struct nvmf_queue *invalid[] = {NULL, &cpu, &gpu, &invalid_admin};
+    struct gnor_queue cpu = {.qid = 1};
+    struct gnor_queue gpu = {.qid = 1, .gpu_only = true};
+    struct gnor_queue invalid_admin = {.qid = 0, .gpu_only = true};
+    struct gnor_queue *invalid[] = {NULL, &cpu, &gpu, &invalid_admin};
 
     for (size_t i = 0; i < ARRAY_SIZE(invalid); i++) {
-        assert(nvmf_rdma_admin_create_queue(invalid[i]) == -EINVAL);
-        assert(nvmf_rdma_admin_release_queue(invalid[i]) == -EINVAL);
-        assert(nvmf_rdma_admin_restart_queue(invalid[i]) == -EINVAL);
+        assert(gnor_rdma_admin_create_queue(invalid[i]) == -EINVAL);
+        assert(gnor_rdma_admin_release_queue(invalid[i]) == -EINVAL);
+        assert(gnor_rdma_admin_restart_queue(invalid[i]) == -EINVAL);
     }
     assert(verbs_creates == 0 && verbs_releases == 0 && verbs_restarts == 0);
 }
 
 static void test_transport_routing(void)
 {
-    struct nvmf_queue admin = {.qid = 0};
-    struct nvmf_queue invalid_data = {.qid = 1};
-    struct nvmf_queue gpu = {.qid = 2, .gpu_only = true};
+    struct gnor_queue admin = {.qid = 0};
+    struct gnor_queue invalid_data = {.qid = 1};
+    struct gnor_queue gpu = {.qid = 2, .gpu_only = true};
 
     assert(transport->create_queue(&invalid_data) == -ENOTSUP);
     assert(transport->release_queue(&invalid_data) == -ENOTSUP);
@@ -193,20 +193,20 @@ static void test_transport_routing(void)
 
 static void test_keepalive(void)
 {
-    struct nvmf_ctrl_options opts = {.kato = 60000};
-    struct nvmf_ctrl ctrl = {.opts = &opts, .transport_ops = transport};
-    struct nvmf_queue admin = {0}, data = {0};
-    struct nvmf_queue_timer *timer;
+    struct gnor_ctrl_options opts = {.kato = 60000};
+    struct gnor_ctrl ctrl = {.opts = &opts, .transport_ops = transport};
+    struct gnor_queue admin = {0}, data = {0};
+    struct gnor_queue_timer *timer;
     int fd;
 
     ctrl.eventfd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     assert(ctrl.eventfd >= 0);
-    assert(nvmf_queue_init(&admin, &ctrl, 0) == 0);
-    assert(nvmf_queue_init(&data, &ctrl, 1) == 0);
+    assert(gnor_queue_init(&admin, &ctrl, 0) == 0);
+    assert(gnor_queue_init(&data, &ctrl, 1) == 0);
     assert(data.gpu_only && list_empty(&data.timers));
-    assert(nvmf_queue_thread_start(&data) == -ENOTSUP);
+    assert(gnor_queue_thread_start(&data) == -ENOTSUP);
     assert(!list_empty(&admin.timers));
-    timer = list_first_entry(&admin.timers, struct nvmf_queue_timer, node);
+    timer = list_first_entry(&admin.timers, struct gnor_queue_timer, node);
     assert(timer->node.next == &admin.timers); /* Exactly one admin timer. */
 
     timer->func(timer, timer->arg);
@@ -223,12 +223,12 @@ static void test_keepalive(void)
     fail_keepalive = false;
 
     fd = admin.eventfd;
-    assert(nvmf_queue_teardown(&admin) == 0);
+    assert(gnor_queue_teardown(&admin) == 0);
     assert(list_empty(&admin.timers));
-    assert(nvmf_queue_release(&admin) == 0);
+    assert(gnor_queue_release(&admin) == 0);
     assert(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
-    assert(nvmf_queue_teardown(&data) == 0);
-    assert(nvmf_queue_release(&data) == 0);
+    assert(gnor_queue_teardown(&data) == 0);
+    assert(gnor_queue_release(&data) == 0);
     close(ctrl.eventfd);
 }
 
@@ -239,36 +239,36 @@ static int check_worker(void *arg)
     return 42;
 }
 
-static int stop_worker(void *arg) { return nvmf_queue_teardown(arg); }
+static int stop_worker(void *arg) { return gnor_queue_teardown(arg); }
 
 static void test_queue_worker(void)
 {
-    struct nvmf_ctrl_options opts = {
+    struct gnor_ctrl_options opts = {
         .kato = 60000, .queue_poll_timeout_ms = 10, .trnqn = "nqn.test:host-split"
     };
-    struct nvmf_ctrl ctrl = {.opts = &opts, .transport_ops = transport};
+    struct gnor_ctrl ctrl = {.opts = &opts, .transport_ops = transport};
     pthread_t caller = pthread_self();
 
     /* Only the admin queue owns a host worker. */
     {
-        struct nvmf_queue queue = {0};
+        struct gnor_queue queue = {0};
         int fd;
-        assert(nvmf_queue_init(&queue, &ctrl, 0) == 0);
+        assert(gnor_queue_init(&queue, &ctrl, 0) == 0);
         fd = queue.eventfd;
-        assert(nvmf_queue_thread_start(&queue) == 0);
-        assert(nvmf_queue_call_function(&queue, check_worker, &caller) == 42);
-        assert(nvmf_queue_call_function(&queue, stop_worker, &queue) == 0);
-        assert(nvmf_queue_release(&queue) == 0);
+        assert(gnor_queue_thread_start(&queue) == 0);
+        assert(gnor_queue_call_function(&queue, check_worker, &caller) == 42);
+        assert(gnor_queue_call_function(&queue, stop_worker, &queue) == 0);
+        assert(gnor_queue_release(&queue) == 0);
         assert(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
     }
 }
 
 static void test_gpu_channel_lifecycle_and_recovery(void)
 {
-    struct nvmf_ctrl_options opts = {.max_channels = 1, .kato = 60000};
-    struct nvmf_queue queues[2] = {0};
-    struct nvmf_ctrl ctrl = {.opts = &opts, .transport_ops = transport, .queues = queues};
-    nvmf_channel_t ch;
+    struct gnor_ctrl_options opts = {.max_channels = 1, .kato = 60000};
+    struct gnor_queue queues[2] = {0};
+    struct gnor_ctrl ctrl = {.opts = &opts, .transport_ops = transport, .queues = queues};
+    gnor_channel_t ch;
     int before_restarts, before_releases;
 
     INIT_LIST_HEAD(&ctrl.channels);
@@ -276,43 +276,43 @@ static void test_gpu_channel_lifecycle_and_recovery(void)
     assert(pthread_mutex_init(&ctrl.process_lock, NULL) == 0);
     ctrl.eventfd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     assert(ctrl.eventfd >= 0);
-    assert(nvmf_queue_init(&queues[0], &ctrl, 0) == 0);
-    assert(nvmf_ctrl_process(NULL) == -EINVAL);
-    assert(nvmf_ctrl_process(&ctrl) == 0);
+    assert(gnor_queue_init(&queues[0], &ctrl, 0) == 0);
+    assert(gnor_ctrl_process(NULL) == -EINVAL);
+    assert(gnor_ctrl_process(&ctrl) == 0);
 
     /* Creation failure at each stage must release the qid and eventfd. */
     for (int stage = 0; stage < 3; stage++) {
         backend_result = stage == 0 ? -EIO : 0;
         gpu_init_result = stage == 1 ? -ENOMEM : 0;
         gpu_connect_result = stage == 2 ? -EIO : 0;
-        assert(nvmf_channel_create_gpu(&ctrl) == NULL);
+        assert(gnor_channel_create_gpu(&ctrl) == NULL);
         assert(list_empty(&ctrl.channels) && !gpu_pools_live[1]);
         assert(queues[1].priv == NULL && !queues[1].thread_started);
         assert(fcntl(last_channel_fd, F_GETFD) == -1 && errno == EBADF);
     }
     backend_result = gpu_init_result = gpu_connect_result = 0;
-    ch = nvmf_channel_create_gpu(&ctrl);
+    ch = gnor_channel_create_gpu(&ctrl);
     assert(ch != NULL && gpu_pools_live[1]);
-    assert(nvmf_channel_create_gpu(&ctrl) == NULL); /* Channel limit. */
-    nvmf_channel_destroy(ch);
-    ch = nvmf_channel_create_gpu(&ctrl); /* Reuse the released qid. */
+    assert(gnor_channel_create_gpu(&ctrl) == NULL); /* Channel limit. */
+    gnor_channel_destroy(ch);
+    ch = gnor_channel_create_gpu(&ctrl); /* Reuse the released qid. */
     assert(ch != NULL && !queues[1].should_stop);
 
     before_restarts = verbs_restarts;
     before_releases = doca_releases;
-    nvmf_ctrl_set_reset(&ctrl, true);
-    nvmf_ctrl_kick(&ctrl);
-    assert(nvmf_ctrl_process(&ctrl) == -ENOTSUP);
+    gnor_ctrl_set_reset(&ctrl, true);
+    gnor_ctrl_kick(&ctrl);
+    assert(gnor_ctrl_process(&ctrl) == -ENOTSUP);
     assert(ctrl.reset && gpu_pools_live[1] && queues[1].priv != NULL);
     assert(verbs_restarts == before_restarts && doca_releases == before_releases);
-    assert(nvmf_channel_create_gpu(&ctrl) == NULL);
-    nvmf_channel_destroy(ch);
+    assert(gnor_channel_create_gpu(&ctrl) == NULL);
+    gnor_channel_destroy(ch);
 
     /* With no GPU descriptor alive, admin-only recovery still propagates errors. */
-    assert(nvmf_ctrl_process(&ctrl) == -EIO);
+    assert(gnor_ctrl_process(&ctrl) == -EIO);
     assert(verbs_restarts == before_restarts + 1 && ctrl.reset);
-    assert(nvmf_queue_teardown(&queues[0]) == 0);
-    assert(nvmf_queue_release(&queues[0]) == 0);
+    assert(gnor_queue_teardown(&queues[0]) == 0);
+    assert(gnor_queue_release(&queues[0]) == 0);
     close(ctrl.eventfd);
     pthread_mutex_destroy(&ctrl.process_lock);
     pthread_mutex_destroy(&ctrl.channel_lock);
@@ -320,7 +320,7 @@ static void test_gpu_channel_lifecycle_and_recovery(void)
 
 int main(void)
 {
-    nvmf_transport_rdma_init();
+    gnor_transport_rdma_init();
     assert(transport != NULL);
     test_admin_boundary();
     test_transport_routing();

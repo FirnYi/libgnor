@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(libnvmf C CXX CUDA)
+project(libgnor C CXX CUDA)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -12,8 +12,8 @@ endif()
 option(LAT_DEBUG "Enable latency debug" OFF)
 option(DEBUG "Enable debug" OFF)
 option(MALLOC_DEBUG "Enable malloc debug" OFF)
-option(NVMF_FIO_GPU_TIMING "Enable --timing fine-grained poll/commit/submit stats in nvmf-fio-gpu (adds overhead when disabled at runtime)" OFF)
-option(NVMF_GPU_VALIDATE_RDMA_ADDR "Enable GPU-side RDMA buffer and offset validation in submit fast path (adds per-IO overhead, disabled by default)" ON)
+option(GNOR_FIO_GPU_TIMING "Enable --timing fine-grained poll/commit/submit stats in gnor-fio-gpu (adds overhead when disabled at runtime)" OFF)
+option(GNOR_GPU_VALIDATE_RDMA_ADDR "Enable GPU-side RDMA buffer and offset validation in submit fast path (adds per-IO overhead)" ON)
 option(EXPORT_COMPILE_COMMANDS "Export compile_commands.json for clangd" ON)
 
 if(EXPORT_COMPILE_COMMANDS)
@@ -26,7 +26,7 @@ if(EXPORT_COMPILE_COMMANDS)
     )
 endif()
 
-set(LIBNVMF_OUTPUT_DIR ${CMAKE_BINARY_DIR}/libnvmf)
+set(LIBGNOR_OUTPUT_DIR ${CMAKE_BINARY_DIR}/libgnor)
 set(EXAMPLES_OUTPUT_DIR ${CMAKE_BINARY_DIR}/examples)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${EXAMPLES_OUTPUT_DIR})
 
@@ -63,7 +63,7 @@ if(NOT CUDART_LIBRARY)
     find_library(CUDART_LIBRARY cudart)
 endif()
 
-set(LIBNVMF_SOURCES
+set(LIBGNOR_SOURCES
     src/common/buddy.c
     src/common/channel.c
     src/gpu/channel_gpu.cu
@@ -103,123 +103,123 @@ set(COMMON_CUDA_FLAGS
     -Wno-deprecated-gpu-targets
 )
 
-add_library(nvmf_shared SHARED ${LIBNVMF_SOURCES})
-set_property(TARGET nvmf_shared PROPERTY POSITION_INDEPENDENT_CODE ON)
-set_property(TARGET nvmf_shared PROPERTY CUDA_SEPARABLE_COMPILATION ON)
-target_include_directories(nvmf_shared PUBLIC
+add_library(gnor_shared SHARED ${LIBGNOR_SOURCES})
+set_property(TARGET gnor_shared PROPERTY POSITION_INDEPENDENT_CODE ON)
+set_property(TARGET gnor_shared PROPERTY CUDA_SEPARABLE_COMPILATION ON)
+target_include_directories(gnor_shared PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${DOCA_DIR}/include
 )
-target_compile_definitions(nvmf_shared PRIVATE _GNU_SOURCE)
-target_compile_options(nvmf_shared PRIVATE
+target_compile_definitions(gnor_shared PRIVATE _GNU_SOURCE)
+target_compile_options(gnor_shared PRIVATE
     $<$<COMPILE_LANGUAGE:C>:${COMMON_C_FLAGS}>
     $<$<COMPILE_LANGUAGE:CUDA>:${COMMON_CUDA_FLAGS}>
 )
-target_link_libraries(nvmf_shared PUBLIC Threads::Threads ${RDMACM_LIBRARY} ${IBVERBS_LIBRARY} ${MLX5_LIBRARY} ${DOCA_GPUNETIO_LIBRARY}
+target_link_libraries(gnor_shared PUBLIC Threads::Threads ${RDMACM_LIBRARY} ${IBVERBS_LIBRARY} ${MLX5_LIBRARY} ${DOCA_GPUNETIO_LIBRARY}
     -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
     ${DOCA_COMMON_LIBRARY} ${DOCA_RDMA_LIBRARY} ${CUDART_LIBRARY})
 
-add_library(nvmf_static STATIC ${LIBNVMF_SOURCES})
-set_property(TARGET nvmf_static PROPERTY CUDA_SEPARABLE_COMPILATION ON)
-target_include_directories(nvmf_static PUBLIC
+add_library(gnor_static STATIC ${LIBGNOR_SOURCES})
+set_property(TARGET gnor_static PROPERTY CUDA_SEPARABLE_COMPILATION ON)
+target_include_directories(gnor_static PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${DOCA_DIR}/include
 )
-target_compile_definitions(nvmf_static PRIVATE _GNU_SOURCE)
-target_compile_options(nvmf_static PRIVATE
+target_compile_definitions(gnor_static PRIVATE _GNU_SOURCE)
+target_compile_options(gnor_static PRIVATE
     $<$<COMPILE_LANGUAGE:C>:${COMMON_C_FLAGS}>
     $<$<COMPILE_LANGUAGE:CUDA>:${COMMON_CUDA_FLAGS}>
 )
-target_link_libraries(nvmf_static PUBLIC Threads::Threads ${RDMACM_LIBRARY} ${IBVERBS_LIBRARY} ${MLX5_LIBRARY} ${DOCA_GPUNETIO_LIBRARY} ${DOCA_COMMON_LIBRARY} ${DOCA_RDMA_LIBRARY})
+target_link_libraries(gnor_static PUBLIC Threads::Threads ${RDMACM_LIBRARY} ${IBVERBS_LIBRARY} ${MLX5_LIBRARY} ${DOCA_GPUNETIO_LIBRARY} ${DOCA_COMMON_LIBRARY} ${DOCA_RDMA_LIBRARY})
 
 if(LAT_DEBUG)
-    target_compile_definitions(nvmf_shared PRIVATE LAT_DEBUG)
-    target_compile_definitions(nvmf_static PRIVATE LAT_DEBUG)
+    target_compile_definitions(gnor_shared PRIVATE LAT_DEBUG)
+    target_compile_definitions(gnor_static PRIVATE LAT_DEBUG)
 endif()
 if(DEBUG)
-    target_compile_definitions(nvmf_shared PRIVATE DEBUG)
-    target_compile_definitions(nvmf_static PRIVATE DEBUG)
+    target_compile_definitions(gnor_shared PRIVATE DEBUG)
+    target_compile_definitions(gnor_static PRIVATE DEBUG)
 endif()
 if(MALLOC_DEBUG)
-    target_compile_definitions(nvmf_shared PRIVATE MALLOC_DEBUG)
-    target_compile_definitions(nvmf_static PRIVATE MALLOC_DEBUG)
+    target_compile_definitions(gnor_shared PRIVATE MALLOC_DEBUG)
+    target_compile_definitions(gnor_static PRIVATE MALLOC_DEBUG)
 endif()
-if(NVMF_FIO_GPU_TIMING)
-    target_compile_definitions(nvmf_shared PRIVATE NVMF_FIO_GPU_ENABLE_TIMING)
-    target_compile_definitions(nvmf_static PRIVATE NVMF_FIO_GPU_ENABLE_TIMING)
+if(GNOR_FIO_GPU_TIMING)
+    target_compile_definitions(gnor_shared PRIVATE GNOR_FIO_GPU_ENABLE_TIMING)
+    target_compile_definitions(gnor_static PRIVATE GNOR_FIO_GPU_ENABLE_TIMING)
 endif()
-if(NVMF_GPU_VALIDATE_RDMA_ADDR)
-    target_compile_definitions(nvmf_shared PRIVATE NVMF_GPU_VALIDATE_RDMA_ADDR)
-    target_compile_definitions(nvmf_static PRIVATE NVMF_GPU_VALIDATE_RDMA_ADDR)
+if(GNOR_GPU_VALIDATE_RDMA_ADDR)
+    target_compile_definitions(gnor_shared PRIVATE GNOR_GPU_VALIDATE_RDMA_ADDR)
+    target_compile_definitions(gnor_static PRIVATE GNOR_GPU_VALIDATE_RDMA_ADDR)
 endif()
 
-set_target_properties(nvmf_shared PROPERTIES
-    OUTPUT_NAME nvmf
-    ARCHIVE_OUTPUT_DIRECTORY ${LIBNVMF_OUTPUT_DIR}
-    LIBRARY_OUTPUT_DIRECTORY ${LIBNVMF_OUTPUT_DIR}
-    RUNTIME_OUTPUT_DIRECTORY ${LIBNVMF_OUTPUT_DIR}
+set_target_properties(gnor_shared PROPERTIES
+    OUTPUT_NAME gnor
+    ARCHIVE_OUTPUT_DIRECTORY ${LIBGNOR_OUTPUT_DIR}
+    LIBRARY_OUTPUT_DIRECTORY ${LIBGNOR_OUTPUT_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${LIBGNOR_OUTPUT_DIR}
 )
 
-set_target_properties(nvmf_static PROPERTIES
-    OUTPUT_NAME nvmf
-    ARCHIVE_OUTPUT_DIRECTORY ${LIBNVMF_OUTPUT_DIR}
-    LIBRARY_OUTPUT_DIRECTORY ${LIBNVMF_OUTPUT_DIR}
-    RUNTIME_OUTPUT_DIRECTORY ${LIBNVMF_OUTPUT_DIR}
+set_target_properties(gnor_static PROPERTIES
+    OUTPUT_NAME gnor
+    ARCHIVE_OUTPUT_DIRECTORY ${LIBGNOR_OUTPUT_DIR}
+    LIBRARY_OUTPUT_DIRECTORY ${LIBGNOR_OUTPUT_DIR}
+    RUNTIME_OUTPUT_DIRECTORY ${LIBGNOR_OUTPUT_DIR}
 )
 
-add_custom_target(libnvmf DEPENDS nvmf_shared nvmf_static)
+add_custom_target(libgnor DEPENDS gnor_shared gnor_static)
 
 # GPU examples use static linking for CUDA device code.
-add_executable(nvmf-gpu-io examples/nvmf-gpu-io.cu)
-set_target_properties(nvmf-gpu-io PROPERTIES LINKER_LANGUAGE CUDA)
-set_target_properties(nvmf-gpu-io PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-target_include_directories(nvmf-gpu-io PRIVATE ${DOCA_DIR}/include)
-target_link_libraries(nvmf-gpu-io nvmf_static ${DOCA_GPUNETIO_LIBRARY}
+add_executable(gnor-gpu-io examples/gnor-gpu-io.cu)
+set_target_properties(gnor-gpu-io PROPERTIES LINKER_LANGUAGE CUDA)
+set_target_properties(gnor-gpu-io PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+target_include_directories(gnor-gpu-io PRIVATE ${DOCA_DIR}/include)
+target_link_libraries(gnor-gpu-io gnor_static ${DOCA_GPUNETIO_LIBRARY}
     -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
     ${DOCA_COMMON_LIBRARY})
-target_compile_options(nvmf-gpu-io PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
+target_compile_options(gnor-gpu-io PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
 
-add_executable(nvmf-gpu-io-verify examples/nvmf-gpu-io-verify.cu)
-set_target_properties(nvmf-gpu-io-verify PROPERTIES LINKER_LANGUAGE CUDA)
-set_target_properties(nvmf-gpu-io-verify PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-target_include_directories(nvmf-gpu-io-verify PRIVATE ${DOCA_DIR}/include)
-target_link_libraries(nvmf-gpu-io-verify nvmf_static ${DOCA_GPUNETIO_LIBRARY}
+add_executable(gnor-gpu-io-verify examples/gnor-gpu-io-verify.cu)
+set_target_properties(gnor-gpu-io-verify PROPERTIES LINKER_LANGUAGE CUDA)
+set_target_properties(gnor-gpu-io-verify PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+target_include_directories(gnor-gpu-io-verify PRIVATE ${DOCA_DIR}/include)
+target_link_libraries(gnor-gpu-io-verify gnor_static ${DOCA_GPUNETIO_LIBRARY}
     -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
     ${DOCA_COMMON_LIBRARY})
-target_compile_options(nvmf-gpu-io-verify PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
+target_compile_options(gnor-gpu-io-verify PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
 
-add_executable(nvmf-fio-gpu examples/nvmf-fio-gpu.cu)
-set_target_properties(nvmf-fio-gpu PROPERTIES LINKER_LANGUAGE CUDA)
-set_target_properties(nvmf-fio-gpu PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-target_include_directories(nvmf-fio-gpu PRIVATE ${DOCA_DIR}/include)
-target_link_libraries(nvmf-fio-gpu nvmf_static ${DOCA_GPUNETIO_LIBRARY}
+add_executable(gnor-fio-gpu examples/gnor-fio-gpu.cu)
+set_target_properties(gnor-fio-gpu PROPERTIES LINKER_LANGUAGE CUDA)
+set_target_properties(gnor-fio-gpu PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+target_include_directories(gnor-fio-gpu PRIVATE ${DOCA_DIR}/include)
+target_link_libraries(gnor-fio-gpu gnor_static ${DOCA_GPUNETIO_LIBRARY}
     -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
     ${DOCA_COMMON_LIBRARY})
-target_compile_options(nvmf-fio-gpu PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
-if(NVMF_FIO_GPU_TIMING)
-    target_compile_definitions(nvmf-fio-gpu PRIVATE NVMF_FIO_GPU_ENABLE_TIMING)
+target_compile_options(gnor-fio-gpu PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
+if(GNOR_FIO_GPU_TIMING)
+    target_compile_definitions(gnor-fio-gpu PRIVATE GNOR_FIO_GPU_ENABLE_TIMING)
 endif()
-if(NVMF_GPU_VALIDATE_RDMA_ADDR)
-    target_compile_definitions(nvmf-fio-gpu PRIVATE NVMF_GPU_VALIDATE_RDMA_ADDR)
+if(GNOR_GPU_VALIDATE_RDMA_ADDR)
+    target_compile_definitions(gnor-fio-gpu PRIVATE GNOR_GPU_VALIDATE_RDMA_ADDR)
 endif()
 
-add_executable(nvmf-fio-gpu-replica examples/nvmf-fio-gpu-replica.cu)
-set_target_properties(nvmf-fio-gpu-replica PROPERTIES LINKER_LANGUAGE CUDA)
-set_target_properties(nvmf-fio-gpu-replica PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-target_include_directories(nvmf-fio-gpu-replica PRIVATE ${DOCA_DIR}/include)
-target_link_libraries(nvmf-fio-gpu-replica nvmf_static ${DOCA_GPUNETIO_LIBRARY}
+add_executable(gnor-fio-gpu-replica examples/gnor-fio-gpu-replica.cu)
+set_target_properties(gnor-fio-gpu-replica PROPERTIES LINKER_LANGUAGE CUDA)
+set_target_properties(gnor-fio-gpu-replica PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+target_include_directories(gnor-fio-gpu-replica PRIVATE ${DOCA_DIR}/include)
+target_link_libraries(gnor-fio-gpu-replica gnor_static ${DOCA_GPUNETIO_LIBRARY}
     -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
     ${DOCA_COMMON_LIBRARY})
-target_compile_options(nvmf-fio-gpu-replica PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
-if(NVMF_FIO_GPU_TIMING)
-    target_compile_definitions(nvmf-fio-gpu-replica PRIVATE NVMF_FIO_GPU_ENABLE_TIMING)
+target_compile_options(gnor-fio-gpu-replica PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
+if(GNOR_FIO_GPU_TIMING)
+    target_compile_definitions(gnor-fio-gpu-replica PRIVATE GNOR_FIO_GPU_ENABLE_TIMING)
 endif()
-if(NVMF_GPU_VALIDATE_RDMA_ADDR)
-    target_compile_definitions(nvmf-fio-gpu-replica PRIVATE NVMF_GPU_VALIDATE_RDMA_ADDR)
+if(GNOR_GPU_VALIDATE_RDMA_ADDR)
+    target_compile_definitions(gnor-fio-gpu-replica PRIVATE GNOR_GPU_VALIDATE_RDMA_ADDR)
 endif()
 
 add_custom_target(examples DEPENDS
-    nvmf-gpu-io
-    nvmf-gpu-io-verify
-    nvmf-fio-gpu
-    nvmf-fio-gpu-replica)
+    gnor-gpu-io
+    gnor-gpu-io-verify
+    gnor-fio-gpu
+    gnor-fio-gpu-replica)

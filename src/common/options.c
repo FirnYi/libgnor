@@ -1,6 +1,6 @@
-#include "internal/nvmf-private.h"
+#include "internal/gnor-private.h"
 #include "internal/nvme.h"
-#include "libnvmf/nvmf.h"
+#include "libgnor/gnor.h"
 #include "internal/utils.h"
 
 #include <errno.h>
@@ -10,7 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int nvmf_options_set_str(char **dst, const char *src)
+static int gnor_options_set_str(char **dst, const char *src)
 {
     char *tmp;
     size_t len;
@@ -20,20 +20,20 @@ static int nvmf_options_set_str(char **dst, const char *src)
     }
 
     len = strlen(src);
-    tmp = nvmf_strndup(src, len);
+    tmp = gnor_strndup(src, len);
     if (!tmp) {
         return -ENOMEM;
     }
 
     if (*dst) {
-        nvmf_free(*dst);
+        gnor_free(*dst);
     }
     *dst = tmp;
 
     return 0;
 }
 
-static void nvmf_options_init_defaults(struct nvmf_ctrl_options *options)
+static void gnor_options_init_defaults(struct gnor_ctrl_options *options)
 {
     __u8 *b;
     int idx;
@@ -45,60 +45,60 @@ static void nvmf_options_init_defaults(struct nvmf_ctrl_options *options)
 
     b = options->uuid.b;
     if (!options->hostnqn) {
-        options->hostnqn = nvmf_calloc(1, NVMF_NQN_SIZE);
+        options->hostnqn = gnor_calloc(1, NVMF_NQN_SIZE);
         snprintf(options->hostnqn, NVMF_NQN_SIZE,
-                 "nqn.2014-08.org.nvmexpress:libnvmf:"
+                 "nqn.2014-08.org.nvmexpress:libgnor:"
                  "uuid:%x%x%x%x-%x%x-%x%x-%x%x-%x%x%x%x%x%x",
                  b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12],
                  b[13], b[14], b[15]);
     }
 
     options->kato = NVME_DEF_KATO;
-    options->max_channels = NVMF_DEF_MAX_CHANNELS;
-    options->qsize = NVMF_DEF_QUEUE_SIZE;
-    options->transport_type = NVMF_TRANSPORT_INVALID;
-    options->queue_poll_timeout_ms = NVMF_DEF_QUEUE_POLL_TIMEOUT_MS;
-    options->rdma_busy_poll = NVMF_DEF_RDMA_BUSY_POLL;
-    options->gpu_buddy_block_size = NVMF_GPU_DATA_BUDDY_BLOCK_SIZE_DEFAULT;
-    options->gpu_buddy_blocks = NVMF_GPU_DATA_SLAB_BLOCKS_DEFAULT;
+    options->max_channels = GNOR_DEF_MAX_CHANNELS;
+    options->qsize = GNOR_DEF_QUEUE_SIZE;
+    options->transport_type = GNOR_TRANSPORT_INVALID;
+    options->queue_poll_timeout_ms = GNOR_DEF_QUEUE_POLL_TIMEOUT_MS;
+    options->rdma_busy_poll = GNOR_DEF_RDMA_BUSY_POLL;
+    options->gpu_buddy_block_size = GNOR_GPU_DATA_BUDDY_BLOCK_SIZE_DEFAULT;
+    options->gpu_buddy_blocks = GNOR_GPU_DATA_SLAB_BLOCKS_DEFAULT;
 }
 
-nvmf_options_t nvmf_options_init(void)
+gnor_options_t gnor_options_init(void)
 {
-    struct nvmf_ctrl_options *options;
+    struct gnor_ctrl_options *options;
 
-    nvmf_malloc_init();
-    nvmf_transport_rdma_init();
+    gnor_malloc_init();
+    gnor_transport_rdma_init();
 
-    options = (struct nvmf_ctrl_options *)nvmf_calloc(1, sizeof(*options));
+    options = (struct gnor_ctrl_options *)gnor_calloc(1, sizeof(*options));
     if (!options) {
         return NULL;
     }
 
-    nvmf_options_init_defaults(options);
+    gnor_options_init_defaults(options);
 
     return options;
 }
 
-int nvmf_options_set_transport(nvmf_options_t opts, const char *transport)
+int gnor_options_set_transport(gnor_options_t opts, const char *transport)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
     int ret;
-    enum nvmf_transport_type type;
+    enum gnor_transport_type type;
 
-    nvmf_transport_rdma_init();
+    gnor_transport_rdma_init();
 
     if (!transport || strcmp(transport, "rdma") != 0) {
         return -EINVAL;
     }
 
     /* Resolve string to enum once to avoid repeated name comparisons later. */
-    type = NVMF_TRANSPORT_RDMA;
-    if (!nvmf_transport_lookup(type)) {
+    type = GNOR_TRANSPORT_RDMA;
+    if (!gnor_transport_lookup(type)) {
         return -EINVAL;
     }
 
-    ret = nvmf_options_set_str(&options->transport, transport);
+    ret = gnor_options_set_str(&options->transport, transport);
     if (ret) {
         return ret;
     }
@@ -108,30 +108,30 @@ int nvmf_options_set_transport(nvmf_options_t opts, const char *transport)
     return 0;
 }
 
-int nvmf_options_set_traddr(nvmf_options_t opts, const char *traddr)
+int gnor_options_set_traddr(gnor_options_t opts, const char *traddr)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
-    return nvmf_options_set_str(&options->traddr, traddr);
+    return gnor_options_set_str(&options->traddr, traddr);
 }
 
-int nvmf_options_set_trsvcid(nvmf_options_t opts, const char *trsvcid)
+int gnor_options_set_trsvcid(gnor_options_t opts, const char *trsvcid)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
-    return nvmf_options_set_str(&options->trsvcid, trsvcid);
+    return gnor_options_set_str(&options->trsvcid, trsvcid);
 }
 
-int nvmf_options_set_trnqn(nvmf_options_t opts, const char *trnqn)
+int gnor_options_set_trnqn(gnor_options_t opts, const char *trnqn)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
-    return nvmf_options_set_str(&options->trnqn, trnqn);
+    return gnor_options_set_str(&options->trnqn, trnqn);
 }
 
-int nvmf_options_set_nsid(nvmf_options_t opts, unsigned int nsid)
+int gnor_options_set_nsid(gnor_options_t opts, unsigned int nsid)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
     if (!nsid) {
         return -EINVAL;
@@ -142,42 +142,42 @@ int nvmf_options_set_nsid(nvmf_options_t opts, unsigned int nsid)
     return 0;
 }
 
-void nvmf_options_free(nvmf_options_t options)
+void gnor_options_free(gnor_options_t options)
 {
-    struct nvmf_ctrl_options *_options = (struct nvmf_ctrl_options *)options;
+    struct gnor_ctrl_options *_options = (struct gnor_ctrl_options *)options;
 
-    nvmf_free(_options->transport);
-    nvmf_free(_options->traddr);
-    nvmf_free(_options->trsvcid);
-    nvmf_free(_options->trnqn);
-    nvmf_free(_options->hostnqn);
-    nvmf_free(_options->host_traddr);
-    nvmf_free(_options->gpu_pcie_addr);
-    nvmf_free(_options->ib_dev_name);
+    gnor_free(_options->transport);
+    gnor_free(_options->traddr);
+    gnor_free(_options->trsvcid);
+    gnor_free(_options->trnqn);
+    gnor_free(_options->hostnqn);
+    gnor_free(_options->host_traddr);
+    gnor_free(_options->gpu_pcie_addr);
+    gnor_free(_options->ib_dev_name);
 
-    nvmf_free(options);
+    gnor_free(options);
 }
 
-void nvmf_options_set_kato(nvmf_options_t opts, unsigned int milliseconds)
+void gnor_options_set_kato(gnor_options_t opts, unsigned int milliseconds)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
     options->kato = milliseconds;
 }
 
-void nvmf_options_set_max_channels(nvmf_options_t opts, unsigned int max_channels)
+void gnor_options_set_max_channels(gnor_options_t opts, unsigned int max_channels)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
     options->max_channels = max_channels;
 }
 
-int nvmf_options_set_gpu_data_buddy_block_size(nvmf_options_t opts, unsigned int block_size)
+int gnor_options_set_gpu_data_buddy_block_size(gnor_options_t opts, unsigned int block_size)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
-    if (block_size < NVMF_GPU_DATA_BUDDY_MIN_BLOCK_SIZE ||
-        (block_size % NVMF_GPU_DATA_BUDDY_MIN_BLOCK_SIZE) != 0) {
+    if (block_size < GNOR_GPU_DATA_BUDDY_MIN_BLOCK_SIZE ||
+        (block_size % GNOR_GPU_DATA_BUDDY_MIN_BLOCK_SIZE) != 0) {
         return -EINVAL;
     }
 
@@ -185,9 +185,9 @@ int nvmf_options_set_gpu_data_buddy_block_size(nvmf_options_t opts, unsigned int
     return 0;
 }
 
-int nvmf_options_set_gpu_data_buddy_blocks(nvmf_options_t opts, unsigned int blocks)
+int gnor_options_set_gpu_data_buddy_blocks(gnor_options_t opts, unsigned int blocks)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
     if (blocks == 1) {
         return -EINVAL;
@@ -197,33 +197,33 @@ int nvmf_options_set_gpu_data_buddy_blocks(nvmf_options_t opts, unsigned int blo
     return 0;
 }
 
-int nvmf_options_set_gpu_pcie_addr(nvmf_options_t opts, const char *gpu_pcie_addr)
+int gnor_options_set_gpu_pcie_addr(gnor_options_t opts, const char *gpu_pcie_addr)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
-    return nvmf_options_set_str(&options->gpu_pcie_addr, gpu_pcie_addr);
+    return gnor_options_set_str(&options->gpu_pcie_addr, gpu_pcie_addr);
 }
 
-int nvmf_options_set_ib_dev_name(nvmf_options_t opts, const char *ib_dev_name)
+int gnor_options_set_ib_dev_name(gnor_options_t opts, const char *ib_dev_name)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
-    return nvmf_options_set_str(&options->ib_dev_name, ib_dev_name);
+    return gnor_options_set_str(&options->ib_dev_name, ib_dev_name);
 }
 
-int nvmf_options_set_hostnqn(nvmf_options_t opts, const char *hostnqn, size_t length)
+int gnor_options_set_hostnqn(gnor_options_t opts, const char *hostnqn, size_t length)
 {
-    struct nvmf_ctrl_options *options = (struct nvmf_ctrl_options *)opts;
+    struct gnor_ctrl_options *options = (struct gnor_ctrl_options *)opts;
 
     if (length > NVMF_NQN_SIZE) {
         return -EINVAL;
     }
 
     if (options->hostnqn) {
-        nvmf_free(options->hostnqn);
+        gnor_free(options->hostnqn);
     }
 
-    options->hostnqn = nvmf_calloc(1, NVMF_NQN_SIZE);
+    options->hostnqn = gnor_calloc(1, NVMF_NQN_SIZE);
     memcpy(options->hostnqn, hostnqn, length);
 
     return 0;

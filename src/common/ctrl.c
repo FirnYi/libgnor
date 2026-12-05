@@ -1,7 +1,7 @@
 #include "internal/log.h"
-#include "internal/nvmf-private.h"
+#include "internal/gnor-private.h"
 #include "internal/nvme.h"
-#include "libnvmf/nvmf.h"
+#include "libgnor/gnor.h"
 #include "internal/types.h"
 #include "internal/utils.h"
 
@@ -13,46 +13,46 @@
 #include <unistd.h>
 #include <limits.h>
 
-static int nvmf_ctrl_wait_ready(struct nvmf_ctrl *ctrl, bool enable);
+static int gnor_ctrl_wait_ready(struct gnor_ctrl *ctrl, bool enable);
 
-static inline void nvmf_ctrl_set_running(struct nvmf_ctrl *ctrl, bool running)
+static inline void gnor_ctrl_set_running(struct gnor_ctrl *ctrl, bool running)
 {
     __atomic_store_n(&ctrl->running, running, __ATOMIC_SEQ_CST);
 }
 
-static inline bool nvmf_ctrl_get_running(struct nvmf_ctrl *ctrl)
+static inline bool gnor_ctrl_get_running(struct gnor_ctrl *ctrl)
 {
     return __atomic_load_n(&ctrl->running, __ATOMIC_SEQ_CST);
 }
 
-void nvmf_ctrl_set_reset(struct nvmf_ctrl *ctrl, bool reset)
+void gnor_ctrl_set_reset(struct gnor_ctrl *ctrl, bool reset)
 {
     __atomic_store_n(&ctrl->reset, reset, __ATOMIC_SEQ_CST);
 }
 
-static inline bool nvmf_ctrl_get_reset(struct nvmf_ctrl *ctrl)
+static inline bool gnor_ctrl_get_reset(struct gnor_ctrl *ctrl)
 {
     return __atomic_load_n(&ctrl->reset, __ATOMIC_SEQ_CST);
 }
 
-void nvmf_ctrl_kick(struct nvmf_ctrl *ctrl)
+void gnor_ctrl_kick(struct gnor_ctrl *ctrl)
 {
     uint64_t u = 1;
 
-    if (!nvmf_ctrl_get_running(ctrl))
+    if (!gnor_ctrl_get_running(ctrl))
         if (write(ctrl->eventfd, &u, sizeof(u)) < 0) {
             log_error("write eventfd failed, %m");
         }
 }
 
-int nvmf_ctrl_identify(struct nvmf_ctrl *ctrl)
+int gnor_ctrl_identify(struct gnor_ctrl *ctrl)
 {
-    return nvmf_identify(ctrl, NVME_ID_CNS_CTRL, NULL);
+    return gnor_identify(ctrl, NVME_ID_CNS_CTRL, NULL);
 }
 
-int nvmf_ctrl_enable(struct nvmf_ctrl *ctrl)
+int gnor_ctrl_enable(struct gnor_ctrl *ctrl)
 {
-    unsigned int host_page_shift = NVMF_DEF_PAGE_SHIFT;
+    unsigned int host_page_shift = GNOR_DEF_PAGE_SHIFT;
     unsigned int cap_mqes, cap_stride, cap_mpsmin;
     int ret = 0;
     __u64 reg_cap;
@@ -60,7 +60,7 @@ int nvmf_ctrl_enable(struct nvmf_ctrl *ctrl)
 
     log_trace();
     /* read reg_vs from controller */
-    ret = nvmf_reg_read32(ctrl, NVME_REG_VS, &reg_vs);
+    ret = gnor_reg_read32(ctrl, NVME_REG_VS, &reg_vs);
     if (ret < 0) {
         return ret;
     }
@@ -69,7 +69,7 @@ int nvmf_ctrl_enable(struct nvmf_ctrl *ctrl)
     log_debug("read cap NVME_REG_VS: 0x%x\n", ctrl->reg_vs);
 
     /* read reg_cap from controller */
-    ret = nvmf_reg_read64(ctrl, NVME_REG_CAP, &reg_cap);
+    ret = gnor_reg_read64(ctrl, NVME_REG_CAP, &reg_cap);
     if (ret < 0) {
         return ret;
     }
@@ -78,7 +78,7 @@ int nvmf_ctrl_enable(struct nvmf_ctrl *ctrl)
     log_debug("read cap NVME_REG_CAP: 0x%llx\n", ctrl->reg_cap);
 
     /* check cap */
-    cap_mpsmin = NVME_CAP_MPSMIN(reg_cap) + NVMF_DEF_PAGE_SHIFT;
+    cap_mpsmin = NVME_CAP_MPSMIN(reg_cap) + GNOR_DEF_PAGE_SHIFT;
     if (host_page_shift < cap_mpsmin) {
         log_error("MPSMIN check failed, host %d, controller %d\n", host_page_shift, cap_mpsmin);
         return -ENODEV;
@@ -98,17 +98,17 @@ int nvmf_ctrl_enable(struct nvmf_ctrl *ctrl)
 
     /* set ctrl reg_cc & enable ctrl */
     ctrl->reg_cc = NVME_CC_CSS_NVM;
-    ctrl->reg_cc |= (host_page_shift - NVMF_DEF_PAGE_SHIFT) << NVME_CC_MPS_SHIFT;
+    ctrl->reg_cc |= (host_page_shift - GNOR_DEF_PAGE_SHIFT) << NVME_CC_MPS_SHIFT;
     ctrl->reg_cc |= NVME_CC_AMS_RR | NVME_CC_SHN_NONE;
     ctrl->reg_cc |= NVME_CC_IOSQES | NVME_CC_IOCQES;
     ctrl->reg_cc |= NVME_CC_ENABLE;
 
-    ret = nvmf_reg_write32(ctrl, NVME_REG_CC, ctrl->reg_cc);
+    ret = gnor_reg_write32(ctrl, NVME_REG_CC, ctrl->reg_cc);
     if (ret != 0) {
         return ret;
     }
 
-    ret = nvmf_ctrl_wait_ready(ctrl, true);
+    ret = gnor_ctrl_wait_ready(ctrl, true);
     if (ret != 0) {
         return ret;
     }
@@ -116,37 +116,37 @@ int nvmf_ctrl_enable(struct nvmf_ctrl *ctrl)
     return ret;
 }
 
-static int nvmf_config_admin_queue(struct nvmf_queue *queue)
+static int gnor_config_admin_queue(struct gnor_queue *queue)
 {
-    struct nvmf_ctrl *ctrl = queue->ctrl;
+    struct gnor_ctrl *ctrl = queue->ctrl;
     int ret;
 
-    ret = nvmf_connect_admin_queue(queue);
+    ret = gnor_connect_admin_queue(queue);
     if (ret < 0) {
         return ret;
     }
 
-    ret = nvmf_ctrl_enable(ctrl);
+    ret = gnor_ctrl_enable(ctrl);
     if (ret) {
         return ret;
     }
 
-    ret = nvmf_ctrl_identify(ctrl);
+    ret = gnor_ctrl_identify(ctrl);
     if (ret) {
         return ret;
     }
 
-    ret = nvmf_ns_active_list_identify(ctrl);
+    ret = gnor_ns_active_list_identify(ctrl);
     if (ret) {
         return ret;
     }
 
-    ret = nvmf_ns_identify(ctrl);
+    ret = gnor_ns_identify(ctrl);
     if (ret) {
         return ret;
     }
 
-    ret = nvmf_ctrl_set_io_queues(ctrl, (int)(ctrl->opts->max_channels + 1));
+    ret = gnor_ctrl_set_io_queues(ctrl, (int)(ctrl->opts->max_channels + 1));
     if (ret) {
         return ret;
     }
@@ -154,11 +154,11 @@ static int nvmf_config_admin_queue(struct nvmf_queue *queue)
     return 0;
 }
 
-static int nvmf_setup_admin_queue(void *arg)
+static int gnor_setup_admin_queue(void *arg)
 {
     int ret;
-    struct nvmf_queue *queue = (struct nvmf_queue *)arg;
-    struct nvmf_ctrl *ctrl = queue->ctrl;
+    struct gnor_queue *queue = (struct gnor_queue *)arg;
+    struct gnor_ctrl *ctrl = queue->ctrl;
 
     log_trace();
     assert(queue->qid == 0);
@@ -169,28 +169,28 @@ static int nvmf_setup_admin_queue(void *arg)
         return ret;
     }
 
-    return nvmf_config_admin_queue(queue);
+    return gnor_config_admin_queue(queue);
 }
 
-static int nvmf_stop_queue(void *arg)
+static int gnor_stop_queue(void *arg)
 {
-    struct nvmf_queue *queue = (struct nvmf_queue *)arg;
+    struct gnor_queue *queue = (struct gnor_queue *)arg;
 
-    nvmf_queue_teardown(queue);
+    gnor_queue_teardown(queue);
 
     return 0;
 }
 
-static int nvmf_ctrl_setup(struct nvmf_ctrl *ctrl)
+static int gnor_ctrl_setup(struct gnor_ctrl *ctrl)
 {
     int ret;
-    struct nvmf_queue *queue;
+    struct gnor_queue *queue;
 
     log_trace();
     /* setup admin queue */
     queue = ctrl->queues;
-    nvmf_queue_thread_start(queue);
-    ret = nvmf_queue_call_function(queue, nvmf_setup_admin_queue, queue);
+    gnor_queue_thread_start(queue);
+    ret = gnor_queue_call_function(queue, gnor_setup_admin_queue, queue);
     if (ret < 0) {
         return ret;
     }
@@ -198,36 +198,36 @@ static int nvmf_ctrl_setup(struct nvmf_ctrl *ctrl)
     return 0;
 }
 
-static int nvmf_restart_admin_queue(void *arg)
+static int gnor_restart_admin_queue(void *arg)
 {
-    struct nvmf_queue *queue = (struct nvmf_queue *)arg;
+    struct gnor_queue *queue = (struct gnor_queue *)arg;
     int ret;
 
     log_trace();
     assert(queue->qid == 0);
 
     /* save all inflight request to retransfer queue */
-    nvmf_queue_retransfer_save(queue);
+    gnor_queue_retransfer_save(queue);
 
-    ret = nvmf_queue_restart(queue);
+    ret = gnor_queue_restart(queue);
     if (ret) {
         log_error("restart queue[%d] failed, %s\n", 0, strerror(ret));
         return ret;
     }
 
-    ret = nvmf_config_admin_queue(queue);
+    ret = gnor_config_admin_queue(queue);
     if (ret) {
         return ret;
     }
 
-    nvmf_queue_retransfer_restore(queue);
+    gnor_queue_retransfer_restore(queue);
 
     return 0;
 }
 
-static int nvmf_ctrl_reset(struct nvmf_ctrl *ctrl)
+static int gnor_ctrl_reset(struct gnor_ctrl *ctrl)
 {
-    struct nvmf_queue *queue = ctrl->queues;
+    struct gnor_queue *queue = ctrl->queues;
     int ret;
 
     pthread_mutex_lock(&ctrl->channel_lock);
@@ -238,37 +238,37 @@ static int nvmf_ctrl_reset(struct nvmf_ctrl *ctrl)
         return -ENOTSUP;
     }
 
-    ret = nvmf_queue_call_function(queue, nvmf_queue_set_error, queue);
+    ret = gnor_queue_call_function(queue, gnor_queue_set_error, queue);
     if (ret == 0) {
-        ret = nvmf_queue_call_function(queue, nvmf_restart_admin_queue, queue);
+        ret = gnor_queue_call_function(queue, gnor_restart_admin_queue, queue);
     }
     if (ret == 0) {
-        nvmf_ctrl_set_reset(ctrl, false);
+        gnor_ctrl_set_reset(ctrl, false);
     }
     pthread_mutex_unlock(&ctrl->channel_lock);
     return ret;
 }
 
-nvmf_ctrl_t nvmf_ctrl_create(nvmf_options_t options)
+gnor_ctrl_t gnor_ctrl_create(gnor_options_t options)
 {
-    struct nvmf_ctrl *ctrl = NULL;
-    struct nvmf_transport_ops *ops;
-    struct nvmf_ctrl_options *opts = (struct nvmf_ctrl_options *)options;
-    struct nvmf_queue *queue;
+    struct gnor_ctrl *ctrl = NULL;
+    struct gnor_transport_ops *ops;
+    struct gnor_ctrl_options *opts = (struct gnor_ctrl_options *)options;
+    struct gnor_queue *queue;
     bool lock_inited = false;
 
     /* Transport type must be resolved during options setup. */
-    if (!opts || opts->transport_type == NVMF_TRANSPORT_INVALID || !opts->traddr ||
+    if (!opts || opts->transport_type == GNOR_TRANSPORT_INVALID || !opts->traddr ||
         !opts->trsvcid || !opts->trnqn) {
         goto out;
     }
 
-    ops = nvmf_transport_lookup(opts->transport_type);
+    ops = gnor_transport_lookup(opts->transport_type);
     if (!ops) {
         goto out;
     }
 
-    ctrl = (struct nvmf_ctrl *)nvmf_calloc(1, sizeof(*ctrl));
+    ctrl = (struct gnor_ctrl *)gnor_calloc(1, sizeof(*ctrl));
     if (!ctrl) {
         return NULL;
     }
@@ -276,26 +276,26 @@ nvmf_ctrl_t nvmf_ctrl_create(nvmf_options_t options)
     ctrl->transport_ops = ops;
     ctrl->opts = options;
     if (pthread_mutex_init(&ctrl->process_lock, NULL) != 0) {
-        nvmf_free(ctrl);
+        gnor_free(ctrl);
         return NULL;
     }
     lock_inited = true;
     if (pthread_mutex_init(&ctrl->channel_lock, NULL) != 0) {
         pthread_mutex_destroy(&ctrl->process_lock);
-        nvmf_free(ctrl);
+        gnor_free(ctrl);
         return NULL;
     }
     ctrl->eventfd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     INIT_LIST_HEAD(&ctrl->channels);
-    ctrl->queues = (struct nvmf_queue *)nvmf_calloc(opts->max_channels + 1, sizeof(struct nvmf_queue));
+    ctrl->queues = (struct gnor_queue *)gnor_calloc(opts->max_channels + 1, sizeof(struct gnor_queue));
     if (!ctrl->queues) {
         goto out;
     }
 
     queue = ctrl->queues;
-    nvmf_queue_init(queue, ctrl, 0);
+    gnor_queue_init(queue, ctrl, 0);
 
-    if (nvmf_ctrl_setup(ctrl)) {
+    if (gnor_ctrl_setup(ctrl)) {
         goto out;
     }
 
@@ -307,18 +307,18 @@ out:
             pthread_mutex_destroy(&ctrl->process_lock);
         }
         pthread_mutex_destroy(&ctrl->channel_lock);
-        nvmf_free(ctrl->queues);
-        nvmf_free(ctrl);
+        gnor_free(ctrl->queues);
+        gnor_free(ctrl);
     }
 
     return NULL;
 }
 
-void nvmf_ctrl_release(nvmf_ctrl_t ctrl)
+void gnor_ctrl_release(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
-    struct nvmf_queue *queue;
-    struct nvmf_channel *ch, *tmp;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
+    struct gnor_queue *queue;
+    struct gnor_channel *ch, *tmp;
 
     pthread_mutex_lock(&__ctrl->process_lock);
     pthread_mutex_lock(&__ctrl->channel_lock);
@@ -326,7 +326,7 @@ void nvmf_ctrl_release(nvmf_ctrl_t ctrl)
         list_del_init(&ch->node);
         pthread_mutex_unlock(&__ctrl->channel_lock);
         pthread_mutex_unlock(&__ctrl->process_lock);
-        nvmf_channel_destroy((nvmf_channel_t)ch);
+        gnor_channel_destroy((gnor_channel_t)ch);
         pthread_mutex_lock(&__ctrl->process_lock);
         pthread_mutex_lock(&__ctrl->channel_lock);
     }
@@ -334,17 +334,17 @@ void nvmf_ctrl_release(nvmf_ctrl_t ctrl)
     pthread_mutex_unlock(&__ctrl->process_lock);
 
     queue = __ctrl->queues;
-    nvmf_queue_call_function(queue, nvmf_stop_queue, queue);
-    nvmf_queue_release(queue);
+    gnor_queue_call_function(queue, gnor_stop_queue, queue);
+    gnor_queue_release(queue);
 
-    nvmf_free(__ctrl->nslist);
-    nvmf_free(__ctrl->queues);
+    gnor_free(__ctrl->nslist);
+    gnor_free(__ctrl->queues);
     pthread_mutex_destroy(&__ctrl->process_lock);
     pthread_mutex_destroy(&__ctrl->channel_lock);
-    nvmf_free(__ctrl);
+    gnor_free(__ctrl);
 }
 
-static int nvmf_ctrl_wait_ready(struct nvmf_ctrl *ctrl, bool enable)
+static int gnor_ctrl_wait_ready(struct gnor_ctrl *ctrl, bool enable)
 {
     int ret = -ENODEV;
     int retry = 0;
@@ -352,7 +352,7 @@ static int nvmf_ctrl_wait_ready(struct nvmf_ctrl *ctrl, bool enable)
     __u32 bit = enable ? NVME_CSTS_RDY : 0;
 
     do {
-        ret = nvmf_reg_read32(ctrl, NVME_REG_CSTS, &reg_csts);
+        ret = gnor_reg_read32(ctrl, NVME_REG_CSTS, &reg_csts);
         if (ret < 0) {
             return -ENODEV;
         }
@@ -369,19 +369,19 @@ static int nvmf_ctrl_wait_ready(struct nvmf_ctrl *ctrl, bool enable)
     return ret;
 }
 
-int nvmf_ctrl_set_io_queues(struct nvmf_ctrl *ctrl, int queues)
+int gnor_ctrl_set_io_queues(struct gnor_ctrl *ctrl, int queues)
 {
     int ret = 0;
     __u32 qcount = (queues - 1) | ((queues - 1) << 16);
 
-    ret = nvmf_set_features(ctrl, NVME_FEAT_NUM_QUEUES, qcount);
+    ret = gnor_set_features(ctrl, NVME_FEAT_NUM_QUEUES, qcount);
 
     return ret;
 }
 
-int nvmf_ctrl_process(nvmf_ctrl_t ctrl)
+int gnor_ctrl_process(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
     uint64_t u = 0;
     int ret = 0;
 
@@ -391,70 +391,70 @@ int nvmf_ctrl_process(nvmf_ctrl_t ctrl)
 
     log_trace();
     pthread_mutex_lock(&__ctrl->process_lock);
-    nvmf_ctrl_set_running(ctrl, true);
+    gnor_ctrl_set_running(ctrl, true);
 
     /* consume all events */
     read(__ctrl->eventfd, &u, sizeof(u));
 
-    if (unlikely(nvmf_ctrl_get_reset(ctrl))) {
-        ret = nvmf_ctrl_reset(ctrl);
+    if (unlikely(gnor_ctrl_get_reset(ctrl))) {
+        ret = gnor_ctrl_reset(ctrl);
     }
 
-    nvmf_ctrl_set_running(ctrl, false);
+    gnor_ctrl_set_running(ctrl, false);
     pthread_mutex_unlock(&__ctrl->process_lock);
     return ret;
 }
 
-int nvmf_ctrl_fd(nvmf_ctrl_t ctrl)
+int gnor_ctrl_fd(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->eventfd;
 }
 
-unsigned int nvmf_ctrl_cntlid(nvmf_ctrl_t ctrl)
+unsigned int gnor_ctrl_cntlid(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->cntlid;
 }
 
-const char *nvmf_ctrl_sn(nvmf_ctrl_t ctrl)
+const char *gnor_ctrl_sn(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->sn;
 }
 
-const char *nvmf_ctrl_mn(nvmf_ctrl_t ctrl)
+const char *gnor_ctrl_mn(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->mn;
 }
 
-unsigned int nvmf_ctrl_nn(nvmf_ctrl_t ctrl)
+unsigned int gnor_ctrl_nn(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->nn;
 }
 
-unsigned int nvmf_ctrl_vwc(nvmf_ctrl_t ctrl)
+unsigned int gnor_ctrl_vwc(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->vwc;
 }
 
-unsigned int nvmf_ctrl_oncs(nvmf_ctrl_t ctrl)
+unsigned int gnor_ctrl_oncs(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->oncs;
 }
 
-struct nvme_ns *nvmf_ctrl_find_ns(struct nvmf_ctrl *ctrl, unsigned int nsid)
+struct nvme_ns *gnor_ctrl_find_ns(struct gnor_ctrl *ctrl, unsigned int nsid)
 {
     struct nvme_ns *ns = NULL;
     unsigned int idx;
@@ -472,22 +472,22 @@ struct nvme_ns *nvmf_ctrl_find_ns(struct nvmf_ctrl *ctrl, unsigned int nsid)
     return NULL;
 }
 
-int nvmf_ns_active_list_identify(struct nvmf_ctrl *ctrl)
+int gnor_ns_active_list_identify(struct gnor_ctrl *ctrl)
 {
     int ret = 0;
 
-    ret = nvmf_identify(ctrl, NVME_ID_CNS_NS_ACTIVE_LIST, NULL);
+    ret = gnor_identify(ctrl, NVME_ID_CNS_NS_ACTIVE_LIST, NULL);
     if (ret < 0) {
-        log_warn("nvmf_identify NVME_ID_CNS_NS_ACTIVE_LIST failed, ret %d\n", ret);
+        log_warn("gnor_identify NVME_ID_CNS_NS_ACTIVE_LIST failed, ret %d\n", ret);
         return ret;
     }
 
     return ret;
 }
 
-unsigned int nvmf_ctrl_mdts(nvmf_ctrl_t ctrl)
+unsigned int gnor_ctrl_mdts(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
     uint64_t page_shift;
     uint64_t page_size;
     uint64_t mdts_bytes;
@@ -501,14 +501,14 @@ unsigned int nvmf_ctrl_mdts(nvmf_ctrl_t ctrl)
      * (CAP.MPSMIN). The minimum page size is 2^(12 + CAP.MPSMIN) bytes.
      *
      * Identify may report mdts = 0. The existing code normalizes this to a
-     * default NVMF_DEF_MDTS in fabrics.c; keep that behavior by falling back
+     * default GNOR_DEF_MDTS in fabrics.c; keep that behavior by falling back
      * to the same sector-based estimate if mdts is still 0 here.
      */
     if (!__ctrl->mdts) {
-        return (1U << NVMF_DEF_MDTS) * NVMF_SECTOR_SIZE;
+        return (1U << GNOR_DEF_MDTS) * GNOR_SECTOR_SIZE;
     }
 
-    page_shift = (uint64_t)NVMF_DEF_PAGE_SHIFT + NVME_CAP_MPSMIN(__ctrl->reg_cap);
+    page_shift = (uint64_t)GNOR_DEF_PAGE_SHIFT + NVME_CAP_MPSMIN(__ctrl->reg_cap);
     page_size = 1ULL << page_shift;
     mdts_bytes = (1ULL << __ctrl->mdts) * page_size;
 
@@ -519,9 +519,9 @@ unsigned int nvmf_ctrl_mdts(nvmf_ctrl_t ctrl)
     return (unsigned int)mdts_bytes;
 }
 
-unsigned int nvmf_ctrl_dsm_segments(nvmf_ctrl_t ctrl)
+unsigned int gnor_ctrl_dsm_segments(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     if (!(__ctrl->oncs & NVME_CTRL_ONCS_DSM)) {
         return 0;
@@ -530,16 +530,16 @@ unsigned int nvmf_ctrl_dsm_segments(nvmf_ctrl_t ctrl)
     }
 }
 
-unsigned int nvmf_ns_count(nvmf_ctrl_t ctrl)
+unsigned int gnor_ns_count(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->nscount;
 }
 
-unsigned int nvmf_ns_nsid(nvmf_ctrl_t ctrl, unsigned int index)
+unsigned int gnor_ns_nsid(gnor_ctrl_t ctrl, unsigned int index)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     if (index >= __ctrl->nscount || !__ctrl->nslist) {
         return 0;
@@ -548,18 +548,18 @@ unsigned int nvmf_ns_nsid(nvmf_ctrl_t ctrl, unsigned int index)
     return __ctrl->nslist[index].nsid;
 }
 
-unsigned int nvmf_ns_id(nvmf_ctrl_t ctrl)
+unsigned int gnor_ns_id(gnor_ctrl_t ctrl)
 {
-    struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
+    struct gnor_ctrl *__ctrl = (struct gnor_ctrl *)ctrl;
 
     return __ctrl->opts->nsid;
 }
 
-unsigned char nvmf_ns_lbads(nvmf_ctrl_t ctrl, unsigned int nsid)
+unsigned char gnor_ns_lbads(gnor_ctrl_t ctrl, unsigned int nsid)
 {
     struct nvme_ns *ns;
 
-    ns = nvmf_ctrl_find_ns(ctrl, nsid);
+    ns = gnor_ctrl_find_ns(ctrl, nsid);
     if (!ns) {
         log_warn("scan controller without nsid %d\n", nsid);
         return 0;
@@ -568,11 +568,11 @@ unsigned char nvmf_ns_lbads(nvmf_ctrl_t ctrl, unsigned int nsid)
     return ns->lbads;
 }
 
-unsigned long nvmf_ns_nsze(nvmf_ctrl_t ctrl, unsigned int nsid)
+unsigned long gnor_ns_nsze(gnor_ctrl_t ctrl, unsigned int nsid)
 {
     struct nvme_ns *ns;
 
-    ns = nvmf_ctrl_find_ns(ctrl, nsid);
+    ns = gnor_ctrl_find_ns(ctrl, nsid);
     if (!ns) {
         log_warn("scan controller without nsid %d\n", nsid);
         return 0;

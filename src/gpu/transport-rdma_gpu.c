@@ -9,7 +9,7 @@
  */
 
 #include "internal/nvme-rdma-internal.h"
-#include "internal/nvmf-private.h"
+#include "internal/gnor-private.h"
 #include "internal/log.h"
 #include "internal/utils.h"
 
@@ -35,8 +35,8 @@
 #define DOCA_RDMA_PERMISSIONS (DOCA_ACCESS_FLAG_LOCAL_READ_WRITE | \
 			       DOCA_ACCESS_FLAG_RDMA_READ | DOCA_ACCESS_FLAG_RDMA_WRITE)
 
-struct nvmf_rdma_queue_doca {
-	struct nvmf_queue *queue;
+struct gnor_rdma_queue_doca {
+	struct gnor_queue *queue;
 	struct doca_dev *doca_device;
 	struct doca_gpu *doca_gpu;
 	struct doca_rdma *doca_rdma;
@@ -100,7 +100,7 @@ static void rdma_connect_established_cb(struct doca_rdma_connection *conn,
 					union doca_data conn_data,
 					union doca_data ctx_data)
 {
-	struct nvmf_rdma_queue_doca *dq = (struct nvmf_rdma_queue_doca *)ctx_data.ptr;
+	struct gnor_rdma_queue_doca *dq = (struct gnor_rdma_queue_doca *)ctx_data.ptr;
 	(void)conn_data;
 
 	dq->connection = conn;
@@ -111,7 +111,7 @@ static void rdma_connect_failure_cb(struct doca_rdma_connection *conn,
 				    union doca_data conn_data,
 				    union doca_data ctx_data)
 {
-	struct nvmf_rdma_queue_doca *dq = (struct nvmf_rdma_queue_doca *)ctx_data.ptr;
+	struct gnor_rdma_queue_doca *dq = (struct gnor_rdma_queue_doca *)ctx_data.ptr;
 	(void)conn;
 	(void)conn_data;
 
@@ -122,14 +122,14 @@ static void rdma_disconnect_cb(struct doca_rdma_connection *conn,
 			       union doca_data conn_data,
 			       union doca_data ctx_data)
 {
-	struct nvmf_rdma_queue_doca *dq = (struct nvmf_rdma_queue_doca *)ctx_data.ptr;
+	struct gnor_rdma_queue_doca *dq = (struct gnor_rdma_queue_doca *)ctx_data.ptr;
 	(void)conn;
 	(void)conn_data;
 
 	dq->connection_established = false;
 }
 
-static enum doca_rdma_addr_type nvmf_traddr_to_addr_type(const char *traddr)
+static enum doca_rdma_addr_type gnor_traddr_to_addr_type(const char *traddr)
 {
 	struct in6_addr a6;
 	struct in_addr a4;
@@ -142,10 +142,10 @@ static enum doca_rdma_addr_type nvmf_traddr_to_addr_type(const char *traddr)
 	return DOCA_RDMA_ADDR_TYPE_IPv4;
 }
 
-static int nvmf_doca_rdma_create_and_connect(struct nvmf_rdma_queue_doca *dq)
+static int gnor_doca_rdma_create_and_connect(struct gnor_rdma_queue_doca *dq)
 {
-	struct nvmf_queue *queue = dq->queue;
-	struct nvmf_ctrl_options *opts = queue->ctrl->opts;
+	struct gnor_queue *queue = dq->queue;
+	struct gnor_ctrl_options *opts = queue->ctrl->opts;
 	const char *gpu_pcie = opts->gpu_pcie_addr;
 	const char *ib_dev = opts->ib_dev_name ? opts->ib_dev_name : "mlx5_0";
 	uint16_t port;
@@ -156,9 +156,9 @@ static int nvmf_doca_rdma_create_and_connect(struct nvmf_rdma_queue_doca *dq)
 	int timeout_ms = 5000;
 	int elapsed = 0;
 
-	/* GPU PCI address must be set via nvmf_options_set_gpu_pcie_addr() */
+	/* GPU PCI address must be set via gnor_options_set_gpu_pcie_addr() */
 	if (!gpu_pcie || !gpu_pcie[0]) {
-		log_error("DOCA Native requires nvmf_options_set_gpu_pcie_addr() "
+		log_error("DOCA Native requires gnor_options_set_gpu_pcie_addr() "
 			  "(e.g. 0000:01:00.0)\n");
 		return -EINVAL;
 	}
@@ -261,7 +261,7 @@ static int nvmf_doca_rdma_create_and_connect(struct nvmf_rdma_queue_doca *dq)
 
 	/* Create address and connect to NVMe-oF target */
 	port = (uint16_t)atoi(opts->trsvcid);
-	addr_type = nvmf_traddr_to_addr_type(opts->traddr);
+	addr_type = gnor_traddr_to_addr_type(opts->traddr);
 
 	res = doca_rdma_addr_create(addr_type, opts->traddr, port, &dq->cm_addr);
 	if (res != DOCA_SUCCESS) {
@@ -334,7 +334,7 @@ close_dev:
 	return -EIO;
 }
 
-static void nvmf_doca_rdma_destroy(struct nvmf_rdma_queue_doca *dq)
+static void gnor_doca_rdma_destroy(struct gnor_rdma_queue_doca *dq)
 {
 	doca_error_t res;
 
@@ -376,12 +376,12 @@ static void nvmf_doca_rdma_destroy(struct nvmf_rdma_queue_doca *dq)
 }
 
 /* Public API - called from transport-rdma.c */
-int nvmf_rdma_doca_create_queue(struct nvmf_queue *queue, void **priv_out)
+int gnor_rdma_doca_create_queue(struct gnor_queue *queue, void **priv_out)
 {
-	struct nvmf_rdma_queue_doca *dq;
+	struct gnor_rdma_queue_doca *dq;
 	int ret;
 
-	dq = nvmf_calloc(1, sizeof(*dq));
+	dq = gnor_calloc(1, sizeof(*dq));
 	if (!dq)
 		return -ENOMEM;
 
@@ -390,9 +390,9 @@ int nvmf_rdma_doca_create_queue(struct nvmf_queue *queue, void **priv_out)
 	/* Set queue size (normally done in Verbs create_queue) */
 	queue->qsize = queue->ctrl->opts->qsize;
 
-	ret = nvmf_doca_rdma_create_and_connect(dq);
+	ret = gnor_doca_rdma_create_and_connect(dq);
 	if (ret < 0) {
-		nvmf_free(dq);
+		gnor_free(dq);
 		return ret;
 	}
 
@@ -401,20 +401,20 @@ int nvmf_rdma_doca_create_queue(struct nvmf_queue *queue, void **priv_out)
 	return 0;
 }
 
-void nvmf_rdma_doca_release_queue(void *priv)
+void gnor_rdma_doca_release_queue(void *priv)
 {
-	struct nvmf_rdma_queue_doca *dq = (struct nvmf_rdma_queue_doca *)priv;
+	struct gnor_rdma_queue_doca *dq = (struct gnor_rdma_queue_doca *)priv;
 
 	if (!dq)
 		return;
 
-	nvmf_doca_rdma_destroy(dq);
-	nvmf_free(dq);
+	gnor_doca_rdma_destroy(dq);
+	gnor_free(dq);
 }
 
-int nvmf_rdma_doca_get_gpu_handle(void *priv, struct doca_gpu_dev_rdma **gpu_rdma_out)
+int gnor_rdma_doca_get_gpu_handle(void *priv, struct doca_gpu_dev_rdma **gpu_rdma_out)
 {
-	struct nvmf_rdma_queue_doca *dq = (struct nvmf_rdma_queue_doca *)priv;
+	struct gnor_rdma_queue_doca *dq = (struct gnor_rdma_queue_doca *)priv;
 
 	if (!dq || !gpu_rdma_out)
 		return -EINVAL;
@@ -426,9 +426,9 @@ int nvmf_rdma_doca_get_gpu_handle(void *priv, struct doca_gpu_dev_rdma **gpu_rdm
 	return 0;
 }
 
-int nvmf_rdma_doca_get_devices(void *priv, void **doca_device_out, void **doca_gpu_out)
+int gnor_rdma_doca_get_devices(void *priv, void **doca_device_out, void **doca_gpu_out)
 {
-	struct nvmf_rdma_queue_doca *dq = (struct nvmf_rdma_queue_doca *)priv;
+	struct gnor_rdma_queue_doca *dq = (struct gnor_rdma_queue_doca *)priv;
 
 	if (!dq || !doca_device_out || !doca_gpu_out)
 		return -EINVAL;

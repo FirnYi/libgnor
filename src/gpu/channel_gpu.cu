@@ -12,28 +12,28 @@
 #include <doca_gpunetio_dev_rdma.cuh>
 #include <doca_gpunetio_dev_buf.cuh>
 
-#include "libnvmf/nvmf_gpu.cuh"
+#include "libgnor/gnor_gpu.cuh"
 
 /* NVMe Connect capsule: 64 (cmd) + 1024 (data) = 1088 bytes */
-#define NVMF_CONNECT_CAPSULE_SIZE (sizeof(struct nvme_command) + sizeof(struct nvmf_connect_data))
-#define NVMF_GPU_MAX_SGL_DESCS 16
-#define NVMF_GPU_SGL_DESC_SIZE 16
-#define NVMF_GPU_BUDDY_L1_BLOCKS 16U
-#define NVMF_GPU_BUDDY_L2_BLOCKS 256U
+#define GNOR_CONNECT_CAPSULE_SIZE (sizeof(struct nvme_command) + sizeof(struct nvmf_connect_data))
+#define GNOR_GPU_MAX_SGL_DESCS 16
+#define GNOR_GPU_SGL_DESC_SIZE 16
+#define GNOR_GPU_BUDDY_L1_BLOCKS 16U
+#define GNOR_GPU_BUDDY_L2_BLOCKS 256U
 /* In-capsule SGL: 64B cmd + SGL descriptors. SPDK expects SGL list in recv buffer. */
-#define NVMF_GPU_CAPSULE_CMD_SIZE 64
-#define NVMF_GPU_SGL_BUF_SIZE (NVMF_GPU_CAPSULE_CMD_SIZE + NVMF_GPU_MAX_SGL_DESCS * NVMF_GPU_SGL_DESC_SIZE)
+#define GNOR_GPU_CAPSULE_CMD_SIZE 64
+#define GNOR_GPU_SGL_BUF_SIZE (GNOR_GPU_CAPSULE_CMD_SIZE + GNOR_GPU_MAX_SGL_DESCS * GNOR_GPU_SGL_DESC_SIZE)
 
 extern "C" {
-#include "internal/nvmf-private.h"
+#include "internal/gnor-private.h"
 #include "internal/nvme-rdma-internal.h"
 #include "internal/nvme.h"
 #include "internal/utils.h"
 #include "internal/log.h"
-#include "libnvmf/nvmf.h"
+#include "libgnor/gnor.h"
 }
 
-extern "C" int nvmf_get_gpu_pcie_addr_from_cuda(char *pci_addr, size_t size)
+extern "C" int gnor_get_gpu_pcie_addr_from_cuda(char *pci_addr, size_t size)
 {
     int device;
     struct cudaDeviceProp prop;
@@ -52,7 +52,7 @@ extern "C" int nvmf_get_gpu_pcie_addr_from_cuda(char *pci_addr, size_t size)
     return 0;
 }
 
-static unsigned int nvmf_gpu_roundup_pow2(unsigned int v)
+static unsigned int gnor_gpu_roundup_pow2(unsigned int v)
 {
     if (v <= 1) {
         return 1;
@@ -71,7 +71,7 @@ static unsigned int nvmf_gpu_roundup_pow2(unsigned int v)
  * DOCA Native: Setup data buddy allocator (GPU mem + ibv_reg_mr for Verbs rkey).
  * Used by standard SPDK target for remote RDMA READ/WRITE.
  */
-static int nvmf_gpu_setup_data_buddy(struct nvmf_channel *ch, struct nvmf_gpu_channel *gch,
+static int gnor_gpu_setup_data_buddy(struct gnor_channel *ch, struct gnor_gpu_channel *gch,
                                      void *doca_device, void *doca_gpu,
                                      uint32_t block_size, uint32_t blocks)
 {
@@ -91,8 +91,8 @@ static int nvmf_gpu_setup_data_buddy(struct nvmf_channel *ch, struct nvmf_gpu_ch
     gch->data_buddy.alloc_span_blocks = NULL;
     gch->data_buddy.block_size = block_size;
     gch->data_buddy.l0_units = blocks;
-    gch->data_buddy.l1_units = (blocks + (NVMF_GPU_BUDDY_L1_BLOCKS - 1U)) / NVMF_GPU_BUDDY_L1_BLOCKS;
-    gch->data_buddy.l2_units = (blocks + (NVMF_GPU_BUDDY_L2_BLOCKS - 1U)) / NVMF_GPU_BUDDY_L2_BLOCKS;
+    gch->data_buddy.l1_units = (blocks + (GNOR_GPU_BUDDY_L1_BLOCKS - 1U)) / GNOR_GPU_BUDDY_L1_BLOCKS;
+    gch->data_buddy.l2_units = (blocks + (GNOR_GPU_BUDDY_L2_BLOCKS - 1U)) / GNOR_GPU_BUDDY_L2_BLOCKS;
 
     struct ibv_pd *pd = NULL;
     res = doca_rdma_bridge_get_dev_pd((struct doca_dev *)doca_device, &pd);
@@ -117,7 +117,7 @@ static int nvmf_gpu_setup_data_buddy(struct nvmf_channel *ch, struct nvmf_gpu_ch
     return 0;
 }
 
-static void nvmf_gpu_teardown_data_buddy(struct nvmf_gpu_channel *gch, void *doca_gpu)
+static void gnor_gpu_teardown_data_buddy(struct gnor_gpu_channel *gch, void *doca_gpu)
 {
     if (gch->data_buddy.mr) {
         ibv_dereg_mr((struct ibv_mr *)gch->data_buddy.mr);
@@ -133,17 +133,17 @@ static void nvmf_gpu_teardown_data_buddy(struct nvmf_gpu_channel *gch, void *doc
  * Host-side helper: allocate and RDMA-register an external GPU buffer using
  * the same DOCA + Verbs flow as the internal buddy allocator. Intended for tests
  * and examples that want to simulate application-managed GPU buffers which
- * are later registered on the device via nvmf_gpu_register_ext_buf().
+ * are later registered on the device via gnor_gpu_register_ext_buf().
  */
-extern "C" int nvmf_gpu_ext_buf_create(nvmf_channel_t ch_handle,
+extern "C" int gnor_gpu_ext_buf_create(gnor_channel_t ch_handle,
                                        size_t bytes,
                                        size_t alignment,
                                        void **device_addr_out,
                                        uint32_t *rkey_out,
-                                       nvmf_gpu_ext_buf_t *buf_out)
+                                       gnor_gpu_ext_buf_t *buf_out)
 {
-    struct nvmf_channel *ch = (struct nvmf_channel *)ch_handle;
-    struct nvmf_gpu_ext_buf_host *h = NULL;
+    struct gnor_channel *ch = (struct gnor_channel *)ch_handle;
+    struct gnor_gpu_ext_buf_host *h = NULL;
     void *doca_device = NULL;
     void *doca_gpu = NULL;
     struct ibv_pd *pd = NULL;
@@ -157,13 +157,13 @@ extern "C" int nvmf_gpu_ext_buf_create(nvmf_channel_t ch_handle,
         return -EINVAL;
     }
 
-    int ret = nvmf_rdma_get_doca_devices(ch->queue, &doca_device, &doca_gpu);
+    int ret = gnor_rdma_get_doca_devices(ch->queue, &doca_device, &doca_gpu);
     if (ret != 0 || !doca_device || !doca_gpu) {
-        log_error("nvmf_gpu_ext_buf_create: nvmf_rdma_get_doca_devices failed: %d\n", ret);
+        log_error("gnor_gpu_ext_buf_create: gnor_rdma_get_doca_devices failed: %d\n", ret);
         return -EIO;
     }
 
-    h = (struct nvmf_gpu_ext_buf_host *)nvmf_calloc(1, sizeof(*h));
+    h = (struct gnor_gpu_ext_buf_host *)gnor_calloc(1, sizeof(*h));
     if (!h) {
         return -ENOMEM;
     }
@@ -172,19 +172,19 @@ extern "C" int nvmf_gpu_ext_buf_create(nvmf_channel_t ch_handle,
     res = doca_gpu_mem_alloc((struct doca_gpu *)doca_gpu, bytes, align,
                              DOCA_GPU_MEM_TYPE_GPU, &h->mem, NULL);
     if (res != DOCA_SUCCESS) {
-        log_error("nvmf_gpu_ext_buf_create: doca_gpu_mem_alloc failed: %s\n",
+        log_error("gnor_gpu_ext_buf_create: doca_gpu_mem_alloc failed: %s\n",
                   doca_error_get_descr(res));
-        nvmf_free(h);
+        gnor_free(h);
         return -ENOMEM;
     }
 
     res = doca_rdma_bridge_get_dev_pd((struct doca_dev *)doca_device, &pd);
     if (res != DOCA_SUCCESS || !pd) {
-        log_error("nvmf_gpu_ext_buf_create: doca_rdma_bridge_get_dev_pd failed: %s\n",
+        log_error("gnor_gpu_ext_buf_create: doca_rdma_bridge_get_dev_pd failed: %s\n",
                   res == DOCA_SUCCESS ? "pd is NULL" : doca_error_get_descr(res));
         doca_gpu_mem_free((struct doca_gpu *)doca_gpu, h->mem);
         h->mem = NULL;
-        nvmf_free(h);
+        gnor_free(h);
         return -EIO;
     }
 
@@ -192,10 +192,10 @@ extern "C" int nvmf_gpu_ext_buf_create(nvmf_channel_t ch_handle,
                        IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE |
                        IBV_ACCESS_REMOTE_READ);
     if (!h->mr) {
-        log_error("nvmf_gpu_ext_buf_create: ibv_reg_mr(GPU, %zu bytes) failed\n", bytes);
+        log_error("gnor_gpu_ext_buf_create: ibv_reg_mr(GPU, %zu bytes) failed\n", bytes);
         doca_gpu_mem_free((struct doca_gpu *)doca_gpu, h->mem);
         h->mem = NULL;
-        nvmf_free(h);
+        gnor_free(h);
         return -ENOMEM;
     }
 
@@ -206,13 +206,13 @@ extern "C" int nvmf_gpu_ext_buf_create(nvmf_channel_t ch_handle,
 
     *device_addr_out = h->mem;
     *rkey_out = h->rkey;
-    *buf_out = (nvmf_gpu_ext_buf_t)h;
+    *buf_out = (gnor_gpu_ext_buf_t)h;
     return 0;
 }
 
-extern "C" int nvmf_gpu_ext_buf_destroy(nvmf_gpu_ext_buf_t buf_handle)
+extern "C" int gnor_gpu_ext_buf_destroy(gnor_gpu_ext_buf_t buf_handle)
 {
-    struct nvmf_gpu_ext_buf_host *h = (struct nvmf_gpu_ext_buf_host *)buf_handle;
+    struct gnor_gpu_ext_buf_host *h = (struct gnor_gpu_ext_buf_host *)buf_handle;
 
     if (!h) {
         return -EINVAL;
@@ -227,18 +227,18 @@ extern "C" int nvmf_gpu_ext_buf_destroy(nvmf_gpu_ext_buf_t buf_handle)
         h->mem = NULL;
     }
 
-    nvmf_free(h);
+    gnor_free(h);
     return 0;
 }
 
-extern "C" int nvmf_gpu_ext_buf_register_ptr(nvmf_channel_t ch_handle,
+extern "C" int gnor_gpu_ext_buf_register_ptr(gnor_channel_t ch_handle,
                                               void *device_addr,
                                               size_t bytes,
                                               uint32_t *rkey_out,
-                                              nvmf_gpu_ext_buf_t *buf_out)
+                                              gnor_gpu_ext_buf_t *buf_out)
 {
-    struct nvmf_channel *ch = (struct nvmf_channel *)ch_handle;
-    struct nvmf_gpu_ext_buf_host *h = NULL;
+    struct gnor_channel *ch = (struct gnor_channel *)ch_handle;
+    struct gnor_gpu_ext_buf_host *h = NULL;
     void *doca_device = NULL;
     void *doca_gpu = NULL;
     struct ibv_pd *pd = NULL;
@@ -251,7 +251,7 @@ extern "C" int nvmf_gpu_ext_buf_register_ptr(nvmf_channel_t ch_handle,
     if (!ch->queue->gpu_only) {
         return -EINVAL;
     }
-    ret = nvmf_rdma_get_doca_devices(ch->queue, &doca_device, &doca_gpu);
+    ret = gnor_rdma_get_doca_devices(ch->queue, &doca_device, &doca_gpu);
     if (ret != 0 || !doca_device || !doca_gpu) {
         return -EIO;
     }
@@ -260,7 +260,7 @@ extern "C" int nvmf_gpu_ext_buf_register_ptr(nvmf_channel_t ch_handle,
         return -EIO;
     }
 
-    h = (struct nvmf_gpu_ext_buf_host *)nvmf_calloc(1, sizeof(*h));
+    h = (struct gnor_gpu_ext_buf_host *)gnor_calloc(1, sizeof(*h));
     if (!h) {
         return -ENOMEM;
     }
@@ -268,7 +268,7 @@ extern "C" int nvmf_gpu_ext_buf_register_ptr(nvmf_channel_t ch_handle,
                        IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE |
                        IBV_ACCESS_REMOTE_READ);
     if (!h->mr) {
-        nvmf_free(h);
+        gnor_free(h);
         return -ENOMEM;
     }
     h->doca_gpu = doca_gpu;
@@ -277,17 +277,17 @@ extern "C" int nvmf_gpu_ext_buf_register_ptr(nvmf_channel_t ch_handle,
     h->rkey = ((struct ibv_mr *)h->mr)->rkey;
     h->owns_mem = false;
     *rkey_out = h->rkey;
-    *buf_out = (nvmf_gpu_ext_buf_t)h;
+    *buf_out = (gnor_gpu_ext_buf_t)h;
     return 0;
 }
 
 /*
  * DOCA Native: Setup one buf pool (mem + mmap + buf_arr).
  */
-static int nvmf_gpu_setup_doca_buf_pool(void *doca_device, void *doca_gpu,
+static int gnor_gpu_setup_doca_buf_pool(void *doca_device, void *doca_gpu,
                                         size_t mem_bytes, size_t elem_size,
                                         uint32_t num_elems,
-                                        struct nvmf_gpu_doca_buf_pool *pool)
+                                        struct gnor_gpu_doca_buf_pool *pool)
 {
     const uint32_t access_flags = DOCA_ACCESS_FLAG_LOCAL_READ_WRITE |
                                   DOCA_ACCESS_FLAG_RDMA_READ |
@@ -340,7 +340,7 @@ err_mmap:
     return -EIO;
 }
 
-static void nvmf_gpu_teardown_doca_buf_pool(struct nvmf_gpu_doca_buf_pool *pool, void *doca_gpu)
+static void gnor_gpu_teardown_doca_buf_pool(struct gnor_gpu_doca_buf_pool *pool, void *doca_gpu)
 {
     if (pool->buf_arr) {
         doca_buf_arr_destroy((struct doca_buf_arr *)pool->buf_arr);
@@ -361,71 +361,71 @@ static void nvmf_gpu_teardown_doca_buf_pool(struct nvmf_gpu_doca_buf_pool *pool,
 /*
  * DOCA Native: Setup cmd, recv, sgl pools (each: mem + mmap + buf_arr).
  */
-static int nvmf_gpu_setup_doca_pools(struct nvmf_channel *ch, struct nvmf_gpu_channel *gch,
+static int gnor_gpu_setup_doca_pools(struct gnor_channel *ch, struct gnor_gpu_channel *gch,
                                      void *doca_device, void *doca_gpu)
 {
     unsigned int qsize = ch->queue->qsize;
-    size_t cmd_bytes = (size_t)qsize * sizeof(struct nvmf_gpu_command_capsule);
+    size_t cmd_bytes = (size_t)qsize * sizeof(struct gnor_gpu_command_capsule);
     size_t recv_bytes = (size_t)qsize * sizeof(struct nvme_completion);
-    size_t sgl_bytes = (size_t)qsize * NVMF_GPU_SGL_BUF_SIZE;
+    size_t sgl_bytes = (size_t)qsize * GNOR_GPU_SGL_BUF_SIZE;
     int ret;
 
-    ret = nvmf_gpu_setup_doca_buf_pool(doca_device, doca_gpu,
-                                       cmd_bytes, sizeof(struct nvmf_gpu_command_capsule),
+    ret = gnor_gpu_setup_doca_buf_pool(doca_device, doca_gpu,
+                                       cmd_bytes, sizeof(struct gnor_gpu_command_capsule),
                                        qsize, &gch->cmd_pool);
     if (ret != 0) {
         log_error("doca buf pool cmd failed\n");
         return ret;
     }
 
-    ret = nvmf_gpu_setup_doca_buf_pool(doca_device, doca_gpu,
+    ret = gnor_gpu_setup_doca_buf_pool(doca_device, doca_gpu,
                                        recv_bytes, sizeof(struct nvme_completion),
                                        qsize, &gch->recv_pool);
     if (ret != 0) {
         log_error("doca buf pool recv failed\n");
-        nvmf_gpu_teardown_doca_buf_pool(&gch->cmd_pool, doca_gpu);
+        gnor_gpu_teardown_doca_buf_pool(&gch->cmd_pool, doca_gpu);
         return ret;
     }
 
-    ret = nvmf_gpu_setup_doca_buf_pool(doca_device, doca_gpu,
-                                       sgl_bytes, NVMF_GPU_SGL_BUF_SIZE,
+    ret = gnor_gpu_setup_doca_buf_pool(doca_device, doca_gpu,
+                                       sgl_bytes, GNOR_GPU_SGL_BUF_SIZE,
                                        qsize, &gch->sgl_pool);
     if (ret != 0) {
         log_error("doca buf pool sgl failed\n");
-        nvmf_gpu_teardown_doca_buf_pool(&gch->recv_pool, doca_gpu);
-        nvmf_gpu_teardown_doca_buf_pool(&gch->cmd_pool, doca_gpu);
+        gnor_gpu_teardown_doca_buf_pool(&gch->recv_pool, doca_gpu);
+        gnor_gpu_teardown_doca_buf_pool(&gch->cmd_pool, doca_gpu);
         return ret;
     }
 
-    ret = nvmf_gpu_setup_doca_buf_pool(doca_device, doca_gpu,
-                                       NVMF_CONNECT_CAPSULE_SIZE,
-                                       NVMF_CONNECT_CAPSULE_SIZE,
+    ret = gnor_gpu_setup_doca_buf_pool(doca_device, doca_gpu,
+                                       GNOR_CONNECT_CAPSULE_SIZE,
+                                       GNOR_CONNECT_CAPSULE_SIZE,
                                        1, &gch->connect_capsule);
     if (ret != 0) {
         log_error("doca buf pool connect_capsule failed\n");
-        nvmf_gpu_teardown_doca_buf_pool(&gch->sgl_pool, doca_gpu);
-        nvmf_gpu_teardown_doca_buf_pool(&gch->recv_pool, doca_gpu);
-        nvmf_gpu_teardown_doca_buf_pool(&gch->cmd_pool, doca_gpu);
+        gnor_gpu_teardown_doca_buf_pool(&gch->sgl_pool, doca_gpu);
+        gnor_gpu_teardown_doca_buf_pool(&gch->recv_pool, doca_gpu);
+        gnor_gpu_teardown_doca_buf_pool(&gch->cmd_pool, doca_gpu);
         return ret;
     }
 
     return 0;
 }
 
-static void nvmf_gpu_teardown_doca_pools(struct nvmf_gpu_channel *gch, void *doca_gpu)
+static void gnor_gpu_teardown_doca_pools(struct gnor_gpu_channel *gch, void *doca_gpu)
 {
-    nvmf_gpu_teardown_doca_buf_pool(&gch->connect_capsule, doca_gpu);
-    nvmf_gpu_teardown_doca_buf_pool(&gch->sgl_pool, doca_gpu);
-    nvmf_gpu_teardown_doca_buf_pool(&gch->recv_pool, doca_gpu);
-    nvmf_gpu_teardown_doca_buf_pool(&gch->cmd_pool, doca_gpu);
+    gnor_gpu_teardown_doca_buf_pool(&gch->connect_capsule, doca_gpu);
+    gnor_gpu_teardown_doca_buf_pool(&gch->sgl_pool, doca_gpu);
+    gnor_gpu_teardown_doca_buf_pool(&gch->recv_pool, doca_gpu);
+    gnor_gpu_teardown_doca_buf_pool(&gch->cmd_pool, doca_gpu);
 }
 
 /*
  * DOCA Native: Setup all pools (data_buddy + cmd/recv/sgl).
  */
-static int nvmf_gpu_setup_pools(struct nvmf_channel *ch, struct nvmf_gpu_channel *gch)
+static int gnor_gpu_setup_pools(struct gnor_channel *ch, struct gnor_gpu_channel *gch)
 {
-    struct nvmf_ctrl *ctrl = ch->ctrl;
+    struct gnor_ctrl *ctrl = ch->ctrl;
     void *doca_device = NULL;
     void *doca_gpu = NULL;
     unsigned int qsize = ch->queue->qsize;
@@ -438,63 +438,63 @@ static int nvmf_gpu_setup_pools(struct nvmf_channel *ch, struct nvmf_gpu_channel
         return -EINVAL;
     }
 
-    ret = nvmf_rdma_get_doca_devices(ch->queue, &doca_device, &doca_gpu);
+    ret = gnor_rdma_get_doca_devices(ch->queue, &doca_device, &doca_gpu);
     if (ret != 0 || !doca_device || !doca_gpu) {
-        log_error("nvmf_rdma_get_doca_devices failed: %d\n", ret);
+        log_error("gnor_rdma_get_doca_devices failed: %d\n", ret);
         return -EIO;
     }
 
-    block_size = (block_size != 0) ? block_size : NVMF_GPU_DATA_BUDDY_BLOCK_SIZE_DEFAULT;
-    if (block_size < NVMF_GPU_DATA_BUDDY_MIN_BLOCK_SIZE ||
-        (block_size % NVMF_GPU_DATA_BUDDY_MIN_BLOCK_SIZE) != 0) {
+    block_size = (block_size != 0) ? block_size : GNOR_GPU_DATA_BUDDY_BLOCK_SIZE_DEFAULT;
+    if (block_size < GNOR_GPU_DATA_BUDDY_MIN_BLOCK_SIZE ||
+        (block_size % GNOR_GPU_DATA_BUDDY_MIN_BLOCK_SIZE) != 0) {
         return -EINVAL;
     }
 
     blocks = ctrl->opts->gpu_buddy_blocks;
     if (blocks == 0) {
-        unsigned int max_xfer = nvmf_ctrl_mdts((nvmf_ctrl_t)ctrl);
+        unsigned int max_xfer = gnor_ctrl_mdts((gnor_ctrl_t)ctrl);
 
         if (max_xfer == 0) {
             return -EINVAL;
         }
 
         total_bytes = (size_t)max_xfer * qsize;
-        if (NVMF_RDMA_BUDDY_PREALLOC_DIV > 1) {
-            total_bytes /= NVMF_RDMA_BUDDY_PREALLOC_DIV;
+        if (GNOR_RDMA_BUDDY_PREALLOC_DIV > 1) {
+            total_bytes /= GNOR_RDMA_BUDDY_PREALLOC_DIV;
         }
         blocks = (unsigned int)(total_bytes / block_size);
         if ((total_bytes % block_size) != 0) blocks++;
         if (blocks < 2) blocks = 2;
-        blocks = nvmf_gpu_roundup_pow2(blocks);
+        blocks = gnor_gpu_roundup_pow2(blocks);
     }
     if (blocks == 1) {
         return -EINVAL;
     }
 
-    ret = nvmf_gpu_setup_data_buddy(ch, gch, doca_device, doca_gpu, block_size, blocks);
+    ret = gnor_gpu_setup_data_buddy(ch, gch, doca_device, doca_gpu, block_size, blocks);
     if (ret != 0) {
         return ret;
     }
 
-    ret = nvmf_gpu_setup_doca_pools(ch, gch, doca_device, doca_gpu);
+    ret = gnor_gpu_setup_doca_pools(ch, gch, doca_device, doca_gpu);
     if (ret != 0) {
-        nvmf_gpu_teardown_data_buddy(gch, doca_gpu);
+        gnor_gpu_teardown_data_buddy(gch, doca_gpu);
         return ret;
     }
 
-    size_t cmd_elem = sizeof(struct nvmf_gpu_command_capsule);
+    size_t cmd_elem = sizeof(struct gnor_gpu_command_capsule);
     size_t recv_elem = sizeof(struct nvme_completion);
     size_t cmd_bytes = (size_t)qsize * cmd_elem;
     size_t data_bytes = (size_t)blocks * block_size;
     size_t recv_bytes = (size_t)qsize * recv_elem;
-    size_t sgl_bytes = (size_t)qsize * NVMF_GPU_SGL_BUF_SIZE;
+    size_t sgl_bytes = (size_t)qsize * GNOR_GPU_SGL_BUF_SIZE;
 
     log_info("DOCA pools: cmd: %u qsize * %zu bytes = %zu bytes | data: %u blocks * %u bytes = %zu bytes | "
              "recv: %u qsize * %zu bytes = %zu bytes | sgl: %u qsize * %u bytes = %zu bytes\n",
              (unsigned)qsize, cmd_elem, cmd_bytes,
              (unsigned)blocks, (unsigned)block_size, data_bytes,
              (unsigned)qsize, recv_elem, recv_bytes,
-             (unsigned)qsize, (unsigned)NVMF_GPU_SGL_BUF_SIZE, sgl_bytes);
+             (unsigned)qsize, (unsigned)GNOR_GPU_SGL_BUF_SIZE, sgl_bytes);
     return 0;
 }
 
@@ -502,7 +502,7 @@ static int nvmf_gpu_setup_pools(struct nvmf_channel *ch, struct nvmf_gpu_channel
  * Pre-post qsize RECV for GPU I/O completion.
  * Must run before Connect (Connect uses slot 0's recv) and before any IO.
  */
-__global__ void nvmf_gpu_doca_prepost_recv_kernel(struct doca_gpu_dev_rdma *gpu_rdma,
+__global__ void gnor_gpu_doca_prepost_recv_kernel(struct doca_gpu_dev_rdma *gpu_rdma,
                                                    struct doca_gpu_buf_arr *recv_buf_arr,
                                                    uint32_t qsize)
 {
@@ -531,7 +531,7 @@ __global__ void nvmf_gpu_doca_prepost_recv_kernel(struct doca_gpu_dev_rdma *gpu_
         return;
 }
 
-__global__ void nvmf_gpu_init_buddy_state_kernel(uint32_t *bitmap_l0,
+__global__ void gnor_gpu_init_buddy_state_kernel(uint32_t *bitmap_l0,
                                                  uint32_t *bitmap_l1,
                                                  uint32_t *bitmap_l2,
                                                  uint8_t *alloc_order,
@@ -548,7 +548,7 @@ __global__ void nvmf_gpu_init_buddy_state_kernel(uint32_t *bitmap_l0,
         alloc_span_blocks[i] = 0U;
     }
 
-    uint32_t full_l2_units = blocks / NVMF_GPU_BUDDY_L2_BLOCKS;
+    uint32_t full_l2_units = blocks / GNOR_GPU_BUDDY_L2_BLOCKS;
     if (full_l2_units > l2_units) {
         full_l2_units = l2_units;
     }
@@ -558,9 +558,9 @@ __global__ void nvmf_gpu_init_buddy_state_kernel(uint32_t *bitmap_l0,
         atomicAnd(&bitmap_l2[word], ~(1U << bit));
     }
 
-    uint32_t full_l2_blocks = full_l2_units * NVMF_GPU_BUDDY_L2_BLOCKS;
-    uint32_t l1_start = full_l2_blocks / NVMF_GPU_BUDDY_L1_BLOCKS;
-    uint32_t full_l1_units = (blocks - full_l2_blocks) / NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t full_l2_blocks = full_l2_units * GNOR_GPU_BUDDY_L2_BLOCKS;
+    uint32_t l1_start = full_l2_blocks / GNOR_GPU_BUDDY_L1_BLOCKS;
+    uint32_t full_l1_units = (blocks - full_l2_blocks) / GNOR_GPU_BUDDY_L1_BLOCKS;
     for (uint32_t i = 0; i < full_l1_units; i++) {
         uint32_t unit = l1_start + i;
         if (unit >= l1_units) {
@@ -571,7 +571,7 @@ __global__ void nvmf_gpu_init_buddy_state_kernel(uint32_t *bitmap_l0,
         atomicAnd(&bitmap_l1[word], ~(1U << bit));
     }
 
-    uint32_t l0_start = full_l2_blocks + full_l1_units * NVMF_GPU_BUDDY_L1_BLOCKS;
+    uint32_t l0_start = full_l2_blocks + full_l1_units * GNOR_GPU_BUDDY_L1_BLOCKS;
     for (uint32_t block = l0_start; block < blocks; block++) {
         uint32_t word = block / 32U;
         uint32_t bit = block % 32U;
@@ -582,12 +582,12 @@ __global__ void nvmf_gpu_init_buddy_state_kernel(uint32_t *bitmap_l0,
 /*
  * Phase 3: GPU Connect - host passes params, GPU builds capsule and uses slot 0 (same as IO).
  */
-int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch)
+int gnor_doca_connect_io_queue(struct gnor_queue *queue, struct gnor_channel *ch)
 {
-    struct nvmf_ctrl *ctrl = queue->ctrl;
-    struct nvmf_gpu_channel *gch;
-    struct nvmf_gpu_channel_desc h_desc;
-    struct nvmf_gpu_channel_desc *d_desc = NULL;
+    struct gnor_ctrl *ctrl = queue->ctrl;
+    struct gnor_gpu_channel *gch;
+    struct gnor_gpu_channel_desc h_desc;
+    struct gnor_gpu_channel_desc *d_desc = NULL;
     volatile uint32_t *flag = NULL;
     cudaError_t cerr;
     int ret = -EIO;
@@ -597,8 +597,8 @@ int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch
         return -EINVAL;
     }
 
-    gch = (struct nvmf_gpu_channel *)ch->priv;
-    log_info("[DOCA Connect] nvmf_doca_connect_io_queue start qid=%u (GPU builds capsule)\n",
+    gch = (struct gnor_gpu_channel *)ch->priv;
+    log_info("[DOCA Connect] gnor_doca_connect_io_queue start qid=%u (GPU builds capsule)\n",
            queue->qid);
 
     /* Host fills connect_params; GPU reads and builds capsule */
@@ -616,9 +616,9 @@ int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch
     if (nqn_len < 255)
         gch->connect_params.hostnqn[nqn_len] = '\0';
 
-    ret = nvmf_gpu_get_channel_desc((nvmf_channel_t)ch, &h_desc);
+    ret = gnor_gpu_get_channel_desc((gnor_channel_t)ch, &h_desc);
     if (ret != 0) {
-        log_error("nvmf_gpu_get_context failed\n");
+        log_error("gnor_gpu_get_context failed\n");
         return -EIO;
     }
 
@@ -642,7 +642,7 @@ int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch
     }
     *flag = 0;
 
-    nvmf_gpu_nvmf_io_qp_connect_kernel<<<1, 1>>>((struct nvmf_gpu_channel_desc *)d_desc,
+    gnor_gpu_io_qp_connect_kernel<<<1, 1>>>((struct gnor_gpu_channel_desc *)d_desc,
                                              (volatile uint32_t *)flag);
     cerr = cudaDeviceSynchronize();
     if (cerr != cudaSuccess) {
@@ -668,11 +668,11 @@ int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch
  * NVMe-oF GPU Channel Implementation
  */
 
-int nvmf_gpu_get_channel_desc(nvmf_channel_t ch, struct nvmf_gpu_channel_desc *desc_out)
+int gnor_gpu_get_channel_desc(gnor_channel_t ch, struct gnor_gpu_channel_desc *desc_out)
 {
-    struct nvmf_channel *__ch = (struct nvmf_channel *)ch;
-    struct nvmf_gpu_channel *gch;
-    struct nvmf_ctrl *ctrl;
+    struct gnor_channel *__ch = (struct gnor_channel *)ch;
+    struct gnor_gpu_channel *gch;
+    struct gnor_ctrl *ctrl;
     unsigned int discovered;
     unsigned int idx;
     uint32_t *host_nsid = NULL;
@@ -680,7 +680,7 @@ int nvmf_gpu_get_channel_desc(nvmf_channel_t ch, struct nvmf_gpu_channel_desc *d
     cudaError_t cerr;
 
     if (!__ch || !__ch->priv || !desc_out) return -EINVAL;
-    gch = (struct nvmf_gpu_channel *)__ch->priv;
+    gch = (struct gnor_gpu_channel *)__ch->priv;
 
     if (!gch->gpu_rdma) return -ENOTSUP;
 
@@ -707,11 +707,11 @@ int nvmf_gpu_get_channel_desc(nvmf_channel_t ch, struct nvmf_gpu_channel_desc *d
             }
             gch->ns_map_cap = discovered;
         }
-        host_nsid = (uint32_t *)nvmf_calloc(discovered, sizeof(uint32_t));
-        host_lba = (uint32_t *)nvmf_calloc(discovered, sizeof(uint32_t));
+        host_nsid = (uint32_t *)gnor_calloc(discovered, sizeof(uint32_t));
+        host_lba = (uint32_t *)gnor_calloc(discovered, sizeof(uint32_t));
         if (!host_nsid || !host_lba) {
-            nvmf_free(host_nsid);
-            nvmf_free(host_lba);
+            gnor_free(host_nsid);
+            gnor_free(host_lba);
             return -ENOMEM;
         }
         for (idx = 0; idx < discovered; idx++) {
@@ -720,18 +720,18 @@ int nvmf_gpu_get_channel_desc(nvmf_channel_t ch, struct nvmf_gpu_channel_desc *d
         }
         cerr = cudaMemcpy(gch->ns_map_nsid, host_nsid, sizeof(uint32_t) * discovered, cudaMemcpyHostToDevice);
         if (cerr != cudaSuccess) {
-            nvmf_free(host_nsid);
-            nvmf_free(host_lba);
+            gnor_free(host_nsid);
+            gnor_free(host_lba);
             return -EIO;
         }
         cerr = cudaMemcpy(gch->ns_map_lba_size, host_lba, sizeof(uint32_t) * discovered, cudaMemcpyHostToDevice);
         if (cerr != cudaSuccess) {
-            nvmf_free(host_nsid);
-            nvmf_free(host_lba);
+            gnor_free(host_nsid);
+            gnor_free(host_lba);
             return -EIO;
         }
-        nvmf_free(host_nsid);
-        nvmf_free(host_lba);
+        gnor_free(host_nsid);
+        gnor_free(host_lba);
         gch->ns_map_count = discovered;
     } else {
         gch->ns_map_count = 0;
@@ -769,7 +769,7 @@ int nvmf_gpu_get_channel_desc(nvmf_channel_t ch, struct nvmf_gpu_channel_desc *d
     desc_out->data_buddy.rkey = gch->data_buddy.rkey;
 
     /* External GPU buffers: optional, may be NULL if not allocated. */
-    desc_out->ext_bufs = (struct nvmf_gpu_ext_buf_desc *)gch->ext_bufs;
+    desc_out->ext_bufs = (struct gnor_gpu_ext_buf_desc *)gch->ext_bufs;
     desc_out->ext_buf_cap = gch->ext_buf_cap;
     memcpy(&desc_out->connect_params, &gch->connect_params, sizeof(desc_out->connect_params));
     desc_out->connect_capsule_buf_arr = (struct doca_gpu_buf_arr *)gch->connect_capsule.buf_arr_gpu;
@@ -796,35 +796,35 @@ int nvmf_gpu_get_channel_desc(nvmf_channel_t ch, struct nvmf_gpu_channel_desc *d
     return 0;
 }
 
-extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
+extern "C" int gnor_gpu_channel_init(struct gnor_channel *ch)
 {
-    struct nvmf_gpu_channel *gch;
-    struct nvmf_ctrl *ctrl = ch->ctrl;
+    struct gnor_gpu_channel *gch;
+    struct gnor_ctrl *ctrl = ch->ctrl;
     int ret;
 
-    if (!ctrl->transport_ops || ctrl->transport_ops->type != NVMF_TRANSPORT_RDMA) {
+    if (!ctrl->transport_ops || ctrl->transport_ops->type != GNOR_TRANSPORT_RDMA) {
         return -ENOTSUP;
     }
 
-    gch = (struct nvmf_gpu_channel *)nvmf_calloc(1, sizeof(*gch));
+    gch = (struct gnor_gpu_channel *)gnor_calloc(1, sizeof(*gch));
     if (!gch) {
         return -ENOMEM;
     }
 
 
-    ret = nvmf_rdma_get_gpu_handle(ch->queue, (void **)&gch->gpu_rdma);
+    ret = gnor_rdma_get_gpu_handle(ch->queue, (void **)&gch->gpu_rdma);
     if (ret == 0) {
         /* DOCA Native: connection and GPU handle ready. Setup DOCA pools. */
-        ret = nvmf_gpu_setup_pools(ch, gch);
+        ret = gnor_gpu_setup_pools(ch, gch);
         if (ret < 0) {
-            nvmf_free(gch);
+            gnor_free(gch);
             return ret;
         }
         gch->req_state.slot_count = ch->queue->qsize;
         gch->poll_state.cq_depth = ch->queue->qsize;
         if (cudaMalloc(&gch->poll_state.cq_idx, sizeof(uint64_t)) != cudaSuccess) {
             log_error("Failed to allocate GPU CQ Index (DOCA path)\n");
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         cudaMemset(gch->poll_state.cq_idx, 0, sizeof(uint64_t));
@@ -832,7 +832,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
         if (cudaMalloc(&gch->slot_ring.slot_bitmap, bitmap_words * sizeof(uint32_t)) != cudaSuccess) {
             log_error("Failed to allocate GPU slot bitmap (DOCA path)\n");
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         cudaMemset(gch->slot_ring.slot_bitmap, 0, bitmap_words * sizeof(uint32_t));
@@ -841,7 +841,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             log_error("Failed to allocate GPU recv_slot_fifo (DOCA path)\n");
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         cudaMemset(gch->slot_ring.recv_slot_ring, 0, gch->req_state.slot_count * sizeof(uint32_t));
@@ -851,13 +851,13 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         cudaMemset(gch->slot_ring.recv_ring_head, 0, sizeof(uint32_t));
         cudaMemset(gch->slot_ring.recv_ring_tail, 0, sizeof(uint32_t));
 
-        /* Data buddy bitmap for nvmf_gpu buddy allocator (verify kernel uses data_buddy) */
+        /* Data buddy bitmap for gnor_gpu buddy allocator (verify kernel uses data_buddy) */
         size_t l0_bitmap_words = (gch->data_buddy.l0_units + 31U) / 32U;
         size_t l1_bitmap_words = (gch->data_buddy.l1_units + 31U) / 32U;
         size_t l2_bitmap_words = (gch->data_buddy.l2_units + 31U) / 32U;
@@ -868,7 +868,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         if (cudaMalloc((void **)&gch->data_buddy.bitmap_l1, l1_bitmap_words * sizeof(uint32_t)) != cudaSuccess) {
@@ -879,7 +879,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         if (cudaMalloc((void **)&gch->data_buddy.bitmap_l2, l2_bitmap_words * sizeof(uint32_t)) != cudaSuccess) {
@@ -891,7 +891,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         if (cudaMalloc((void **)&gch->data_buddy.alloc_order, gch->data_buddy.l0_units * sizeof(uint8_t)) != cudaSuccess) {
@@ -904,7 +904,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         if (cudaMalloc((void **)&gch->data_buddy.alloc_span_blocks, gch->data_buddy.l0_units * sizeof(uint32_t)) != cudaSuccess) {
@@ -918,7 +918,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         cudaMemset(gch->data_buddy.bitmap_l0, 0xFF, l0_bitmap_words * sizeof(uint32_t));
@@ -926,7 +926,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
         cudaMemset(gch->data_buddy.bitmap_l2, 0xFF, l2_bitmap_words * sizeof(uint32_t));
         cudaMemset(gch->data_buddy.alloc_order, 0, gch->data_buddy.l0_units * sizeof(uint8_t));
         cudaMemset(gch->data_buddy.alloc_span_blocks, 0, gch->data_buddy.l0_units * sizeof(uint32_t));
-        nvmf_gpu_init_buddy_state_kernel<<<1, 1>>>((uint32_t *)gch->data_buddy.bitmap_l0,
+        gnor_gpu_init_buddy_state_kernel<<<1, 1>>>((uint32_t *)gch->data_buddy.bitmap_l0,
                                                   (uint32_t *)gch->data_buddy.bitmap_l1,
                                                   (uint32_t *)gch->data_buddy.bitmap_l2,
                                                   (uint8_t *)gch->data_buddy.alloc_order,
@@ -937,7 +937,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
         {
             cudaError_t cerr = cudaDeviceSynchronize();
             if (cerr != cudaSuccess) {
-                log_error("nvmf_gpu_init_buddy_state_kernel failed: %s\n", cudaGetErrorString(cerr));
+                log_error("gnor_gpu_init_buddy_state_kernel failed: %s\n", cudaGetErrorString(cerr));
                 cudaFree(gch->data_buddy.alloc_span_blocks);
                 cudaFree(gch->data_buddy.alloc_order);
                 cudaFree(gch->data_buddy.bitmap_l2);
@@ -948,35 +948,35 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
                 cudaFree(gch->slot_ring.recv_slot_ring);
                 cudaFree(gch->slot_ring.slot_bitmap);
                 cudaFree(gch->poll_state.cq_idx);
-                nvmf_free(gch);
+                gnor_free(gch);
                 return -EIO;
             }
         }
         {
-            uint32_t init_l2_chunks = gch->data_buddy.l0_units / NVMF_GPU_BUDDY_L2_BLOCKS;
+            uint32_t init_l2_chunks = gch->data_buddy.l0_units / GNOR_GPU_BUDDY_L2_BLOCKS;
             if (init_l2_chunks > gch->data_buddy.l2_units) {
                 init_l2_chunks = gch->data_buddy.l2_units;
             }
-            uint32_t used_by_l2 = init_l2_chunks * NVMF_GPU_BUDDY_L2_BLOCKS;
+            uint32_t used_by_l2 = init_l2_chunks * GNOR_GPU_BUDDY_L2_BLOCKS;
             uint32_t remain_after_l2 = gch->data_buddy.l0_units - used_by_l2;
-            uint32_t init_l1_chunks = remain_after_l2 / NVMF_GPU_BUDDY_L1_BLOCKS;
-            uint32_t l1_start = used_by_l2 / NVMF_GPU_BUDDY_L1_BLOCKS;
+            uint32_t init_l1_chunks = remain_after_l2 / GNOR_GPU_BUDDY_L1_BLOCKS;
+            uint32_t l1_start = used_by_l2 / GNOR_GPU_BUDDY_L1_BLOCKS;
             if (l1_start + init_l1_chunks > gch->data_buddy.l1_units) {
                 init_l1_chunks = gch->data_buddy.l1_units - l1_start;
             }
-            uint32_t used_by_l1 = init_l1_chunks * NVMF_GPU_BUDDY_L1_BLOCKS;
+            uint32_t used_by_l1 = init_l1_chunks * GNOR_GPU_BUDDY_L1_BLOCKS;
             uint32_t init_l0_chunks = remain_after_l2 - used_by_l1;
 
             log_info("GPU buddy init layout: l0: %u x %u blocks, l1: %u x %u blocks, l2: %u x %u blocks\n",
                      init_l0_chunks, 1U,
-                     init_l1_chunks, NVMF_GPU_BUDDY_L1_BLOCKS,
-                     init_l2_chunks, NVMF_GPU_BUDDY_L2_BLOCKS);
+                     init_l1_chunks, GNOR_GPU_BUDDY_L1_BLOCKS,
+                     init_l2_chunks, GNOR_GPU_BUDDY_L2_BLOCKS);
         }
 
         /* Optional external GPU buffer table (small fixed-size array). */
-        gch->ext_buf_cap = NVMF_GPU_EXT_BUF_DEFAULT_CAP;
+        gch->ext_buf_cap = GNOR_GPU_EXT_BUF_DEFAULT_CAP;
         if (cudaMalloc(&gch->ext_bufs,
-                       gch->ext_buf_cap * sizeof(struct nvmf_gpu_ext_buf_desc)) != cudaSuccess) {
+                       gch->ext_buf_cap * sizeof(struct gnor_gpu_ext_buf_desc)) != cudaSuccess) {
             log_error("Failed to allocate GPU external buffer table (DOCA path)\n");
             cudaFree(gch->data_buddy.alloc_span_blocks);
             cudaFree(gch->data_buddy.alloc_order);
@@ -988,12 +988,12 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
-        cudaMemset(gch->ext_bufs, 0, gch->ext_buf_cap * sizeof(struct nvmf_gpu_ext_buf_desc));
+        cudaMemset(gch->ext_bufs, 0, gch->ext_buf_cap * sizeof(struct gnor_gpu_ext_buf_desc));
 
-        if (cudaMalloc(&gch->req_state.req_by_cid, sizeof(struct nvmf_gpu_req) * NVMF_GPU_MAX_CID_ENTRIES) != cudaSuccess) {
+        if (cudaMalloc(&gch->req_state.req_by_cid, sizeof(struct gnor_gpu_req) * GNOR_GPU_MAX_CID_ENTRIES) != cudaSuccess) {
             log_error("Failed to allocate GPU cid meta table (DOCA path)\n");
             cudaFree(gch->ext_bufs);
             cudaFree(gch->data_buddy.alloc_span_blocks);
@@ -1006,10 +1006,10 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
-        cudaMemset(gch->req_state.req_by_cid, 0, sizeof(struct nvmf_gpu_req) * NVMF_GPU_MAX_CID_ENTRIES);
+        cudaMemset(gch->req_state.req_by_cid, 0, sizeof(struct gnor_gpu_req) * GNOR_GPU_MAX_CID_ENTRIES);
         if (cudaMalloc(&gch->req_state.slot_bind_cid, sizeof(uint32_t) * gch->req_state.slot_count) != cudaSuccess) {
             log_error("Failed to allocate GPU slot bind table (DOCA path)\n");
             cudaFree(gch->req_state.req_by_cid);
@@ -1024,20 +1024,20 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
             cudaFree(gch->slot_ring.recv_slot_ring);
             cudaFree(gch->slot_ring.slot_bitmap);
             cudaFree(gch->poll_state.cq_idx);
-            nvmf_free(gch);
+            gnor_free(gch);
             return -ENOMEM;
         }
         cudaMemset(gch->req_state.slot_bind_cid, 0, sizeof(uint32_t) * gch->req_state.slot_count);
 
         /* Pre-post qsize RECV for GPU I/O */
-        nvmf_gpu_doca_prepost_recv_kernel<<<1, 1>>>(
+        gnor_gpu_doca_prepost_recv_kernel<<<1, 1>>>(
             (struct doca_gpu_dev_rdma *)gch->gpu_rdma,
             (struct doca_gpu_buf_arr *)gch->recv_pool.buf_arr_gpu,
             gch->poll_state.cq_depth);
         {
             cudaError_t cerr = cudaDeviceSynchronize();
             if (cerr != cudaSuccess) {
-                log_error("nvmf_gpu_doca_prepost_recv_kernel failed: %s\n", cudaGetErrorString(cerr));
+                log_error("gnor_gpu_doca_prepost_recv_kernel failed: %s\n", cudaGetErrorString(cerr));
                 cudaFree(gch->data_buddy.alloc_span_blocks);
                 cudaFree(gch->data_buddy.alloc_order);
                 cudaFree(gch->data_buddy.bitmap_l2);
@@ -1050,7 +1050,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
                 cudaFree(gch->req_state.req_by_cid);
                 cudaFree(gch->req_state.slot_bind_cid);
                 cudaFree(gch->poll_state.cq_idx);
-                nvmf_free(gch);
+                gnor_free(gch);
                 return -EIO;
             }
         }
@@ -1061,13 +1061,13 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
     }
 
     /* DOCA Native only: no Verbs fallback */
-    nvmf_free(gch);
+    gnor_free(gch);
     return ret;
 }
 
-extern "C" void nvmf_gpu_channel_deinit(struct nvmf_channel *ch)
+extern "C" void gnor_gpu_channel_deinit(struct gnor_channel *ch)
 {
-    struct nvmf_gpu_channel *gch = (struct nvmf_gpu_channel *)ch->priv;
+    struct gnor_gpu_channel *gch = (struct gnor_gpu_channel *)ch->priv;
     void *doca_gpu = NULL;
 
     if (!gch) {
@@ -1077,9 +1077,9 @@ extern "C" void nvmf_gpu_channel_deinit(struct nvmf_channel *ch)
     /* DOCA Native cleanup */
     if (gch->gpu_rdma) {
         void *doca_dev;
-        if (nvmf_rdma_get_doca_devices(ch->queue, &doca_dev, &doca_gpu) == 0 && doca_gpu) {
-            nvmf_gpu_teardown_doca_pools(gch, doca_gpu);
-            nvmf_gpu_teardown_data_buddy(gch, doca_gpu);
+        if (gnor_rdma_get_doca_devices(ch->queue, &doca_dev, &doca_gpu) == 0 && doca_gpu) {
+            gnor_gpu_teardown_doca_pools(gch, doca_gpu);
+            gnor_gpu_teardown_data_buddy(gch, doca_gpu);
         }
         if (gch->slot_ring.recv_ring_head) {
             cudaFree(gch->slot_ring.recv_ring_head);
@@ -1144,7 +1144,7 @@ extern "C" void nvmf_gpu_channel_deinit(struct nvmf_channel *ch)
             cudaFree(gch->poll_state.cq_idx);
             gch->poll_state.cq_idx = NULL;
         }
-        nvmf_free(gch);
+        gnor_free(gch);
         ch->priv = NULL;
     }
 }

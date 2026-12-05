@@ -31,7 +31,7 @@ build/
 *.exe
 *.out
 *.app
-nvmf-check
+gnor-check
 test-*
 
 # Editor settings, compilation database, and tool caches

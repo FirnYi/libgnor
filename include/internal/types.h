@@ -1,5 +1,5 @@
-#ifndef _LIBNVMF_TYPES_
-#define _LIBNVMF_TYPES_
+#ifndef _LIBGNOR_TYPES_
+#define _LIBGNOR_TYPES_
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -94,4 +94,4 @@ static inline void set_unaligned_le32(__u8 *p, __u32 val)
 #define struct_group(NAME, MEMBERS...) __struct_group(/* no tag */, NAME, /* no attrs */, MEMBERS)
 #endif
 
-#endif /* __LIBNVMF_TYPES__ */
+#endif /* __LIBGNOR_TYPES__ */

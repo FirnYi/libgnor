@@ -3,8 +3,8 @@
  *
  * This test verifies that the GPU path correctly transfers data:
  * Phase 1 - Basic write/read:
- *   1. Writes a known pattern to the namespace via nvmf_gpu_write
- *   2. Reads the data back via nvmf_gpu_read
+ *   1. Writes a known pattern to the namespace via gnor_gpu_write
+ *   2. Reads the data back via gnor_gpu_read
  *   3. Compares read content with written content (not just I/O completion)
  * Phase 2 - Overwrite verification:
  *   4. Overwrites the same LBA with a different pattern
@@ -29,8 +29,8 @@
 #include <cuda_runtime.h>
 #include <getopt.h>
 
-#include "libnvmf/nvmf.h"
-#include "libnvmf/nvmf_gpu.cuh"
+#include "libgnor/gnor.h"
+#include "libgnor/gnor_gpu.cuh"
 
 #define PREVIEW_BYTES 64   /* Number of bytes to print for write/read preview */
 
@@ -45,8 +45,8 @@
     } while (0)
 
 struct gpu_verify_result {
-    int write_ret;          /* nvmf_gpu_write return: 0=ok, <0=error */
-    int read_ret;           /* nvmf_gpu_read return: 0=ok, <0=error */
+    int write_ret;          /* gnor_gpu_write return: 0=ok, <0=error */
+    int read_ret;           /* gnor_gpu_read return: 0=ok, <0=error */
     int content_match;      /* 1=bytes match, 0=mismatch */
     uint32_t mismatch_off;  /* First byte offset where mismatch occurred */
     uint8_t expected_byte;  /* Expected value at mismatch offset */
@@ -144,7 +144,7 @@ __device__ int compare_buffers(const uint8_t *expected, const uint8_t *actual,
 }
 
 __global__ void gpu_write_read_verify_kernel(
-    struct nvmf_gpu_channel_desc ctx,
+    struct gnor_gpu_channel_desc ctx,
     struct gpu_verify_result *result)
 {
     uint32_t data_len;
@@ -180,7 +180,7 @@ __global__ void gpu_write_read_verify_kernel(
     data_len = ctx.data_buddy.block_size;
 
     struct iovec iov_pair[2];
-    int iovcnt = nvmf_gpu_channel_mem_alloc(&ctx,
+    int iovcnt = gnor_gpu_channel_mem_alloc(&ctx,
                                             data_len * 2U,
                                             iov_pair,
                                             2);
@@ -189,7 +189,7 @@ __global__ void gpu_write_read_verify_kernel(
     }
     if (iovcnt == 1) {
         if (iov_pair[0].iov_len < (size_t)(data_len * 2U)) {
-            nvmf_gpu_channel_mem_free(&ctx, iov_pair, 1U);
+            gnor_gpu_channel_mem_free(&ctx, iov_pair, 1U);
             return;
         }
         write_buf = iov_pair[0].iov_base;
@@ -203,18 +203,18 @@ __global__ void gpu_write_read_verify_kernel(
     fill_pattern((uint8_t *)write_buf, data_len);
 
     /* 2. Write to namespace at offset 0 */
-    wr_ret = nvmf_gpu_write(&ctx, 1, write_buf, data_len, 0, NULL);
+    wr_ret = gnor_gpu_write(&ctx, 1, write_buf, data_len, 0, NULL);
     result->write_ret = wr_ret;
     if (wr_ret != 0) {
-        nvmf_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
+        gnor_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
         return;
     }
 
     /* 3. Read back from namespace at offset 0 */
-    rd_ret = nvmf_gpu_read(&ctx, 1, read_buf, data_len, 0, NULL);
+    rd_ret = gnor_gpu_read(&ctx, 1, read_buf, data_len, 0, NULL);
     result->read_ret = rd_ret;
     if (rd_ret != 0) {
-        nvmf_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
+        gnor_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
         return;
     }
 
@@ -235,17 +235,17 @@ __global__ void gpu_write_read_verify_kernel(
 
     /* Phase 2: Overwrite same LBA with different pattern, then read & verify */
     fill_pattern_alt((uint8_t *)write_buf, data_len);
-    wr_ret = nvmf_gpu_write(&ctx, 1, write_buf, data_len, 0, NULL);
+    wr_ret = gnor_gpu_write(&ctx, 1, write_buf, data_len, 0, NULL);
     result->overwrite_write_ret = wr_ret;
     if (wr_ret != 0) {
-        nvmf_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
+        gnor_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
         return;
     }
 
-    rd_ret = nvmf_gpu_read(&ctx, 1, read_buf, data_len, 0, NULL);
+    rd_ret = gnor_gpu_read(&ctx, 1, read_buf, data_len, 0, NULL);
     result->overwrite_read_ret = rd_ret;
     if (rd_ret != 0) {
-        nvmf_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
+        gnor_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
         return;
     }
 
@@ -264,17 +264,17 @@ __global__ void gpu_write_read_verify_kernel(
     /* Phase 3: Write/read at different LBA (byte offset = data_len, i.e. LBA 1) with third pattern.
      * API uses byte offset, not LBA; offset must be block_size aligned. */
     fill_pattern_third((uint8_t *)write_buf, data_len);
-    wr_ret = nvmf_gpu_write(&ctx, 1, write_buf, data_len, data_len, NULL);
+    wr_ret = gnor_gpu_write(&ctx, 1, write_buf, data_len, data_len, NULL);
     result->diff_addr_write_ret = wr_ret;
     if (wr_ret != 0) {
-        nvmf_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
+        gnor_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
         return;
     }
 
-    rd_ret = nvmf_gpu_read(&ctx, 1, read_buf, data_len, data_len, NULL);
+    rd_ret = gnor_gpu_read(&ctx, 1, read_buf, data_len, data_len, NULL);
     result->diff_addr_read_ret = rd_ret;
     if (rd_ret != 0) {
-        nvmf_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
+        gnor_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
         return;
     }
 
@@ -290,7 +290,7 @@ __global__ void gpu_write_read_verify_kernel(
         result->diff_addr_read_preview[i] = ((uint8_t *)read_buf)[i];
     }
 
-    nvmf_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
+    gnor_gpu_channel_mem_free(&ctx, iov_pair, (uint32_t)iovcnt);
 }
 
 /*
@@ -299,7 +299,7 @@ __global__ void gpu_write_read_verify_kernel(
  * fill_pattern_third at LBA 1).
  */
 __global__ void gpu_cross_channel_read_kernel(
-    struct nvmf_gpu_channel_desc ctx1,
+    struct gnor_gpu_channel_desc ctx1,
     struct gpu_verify_result *result)
 {
     uint32_t data_len;
@@ -324,7 +324,7 @@ __global__ void gpu_cross_channel_read_kernel(
     data_len = ctx1.data_buddy.block_size;
 
     struct iovec iov_pair[2];
-    int iovcnt = nvmf_gpu_channel_mem_alloc(&ctx1,
+    int iovcnt = gnor_gpu_channel_mem_alloc(&ctx1,
                                             data_len * 2U,
                                             iov_pair,
                                             2);
@@ -333,7 +333,7 @@ __global__ void gpu_cross_channel_read_kernel(
     }
     if (iovcnt == 1) {
         if (iov_pair[0].iov_len < (size_t)(data_len * 2U)) {
-            nvmf_gpu_channel_mem_free(&ctx1, iov_pair, 1U);
+            gnor_gpu_channel_mem_free(&ctx1, iov_pair, 1U);
             return;
         }
         read_buf = iov_pair[0].iov_base;
@@ -345,7 +345,7 @@ __global__ void gpu_cross_channel_read_kernel(
 
     /* LBA 0: channel 0 wrote fill_pattern_alt in Phase 2 */
     fill_pattern_alt((uint8_t *)expected_buf, data_len);
-    rd_ret = nvmf_gpu_read(&ctx1, 1, read_buf, data_len, 0, NULL);
+    rd_ret = gnor_gpu_read(&ctx1, 1, read_buf, data_len, 0, NULL);
     result->ch1_lba0_read_ret = rd_ret;
     if (rd_ret == 0) {
         match = compare_buffers((const uint8_t *)expected_buf, (const uint8_t *)read_buf,
@@ -362,7 +362,7 @@ __global__ void gpu_cross_channel_read_kernel(
 
     /* LBA 1: channel 0 wrote fill_pattern_third in Phase 3 */
     fill_pattern_third((uint8_t *)expected_buf, data_len);
-    rd_ret = nvmf_gpu_read(&ctx1, 1, read_buf, data_len, data_len, NULL);
+    rd_ret = gnor_gpu_read(&ctx1, 1, read_buf, data_len, data_len, NULL);
     result->ch1_lba1_read_ret = rd_ret;
     if (rd_ret == 0) {
         match = compare_buffers((const uint8_t *)expected_buf, (const uint8_t *)read_buf,
@@ -378,7 +378,7 @@ __global__ void gpu_cross_channel_read_kernel(
         }
     }
 
-    nvmf_gpu_channel_mem_free(&ctx1, iov_pair, (uint32_t)iovcnt);
+    gnor_gpu_channel_mem_free(&ctx1, iov_pair, (uint32_t)iovcnt);
 }
 
 
@@ -395,7 +395,7 @@ static void print_hex_preview(const char *label, const uint8_t *buf, uint32_t le
 
 static void print_usage(void)
 {
-    printf("Usage: nvmf-gpu-io-verify [options]\n");
+    printf("Usage: gnor-gpu-io-verify [options]\n");
     printf("\t--transport=<trtype>    Transport type (default: rdma)\n");
     printf("\t--traddr=<ip>           Transport address\n");
     printf("\t--trsvcid=<port>        Transport service ID (port)\n");
@@ -406,10 +406,10 @@ static void print_usage(void)
 
 int main(int argc, char *argv[])
 {
-    nvmf_ctrl_t ctrl = NULL;
-    nvmf_channel_t ch = NULL;   /* channel 0 */
-    nvmf_channel_t ch1 = NULL;  /* channel 1, for Phase 4 cross-channel read */
-    nvmf_options_t options;
+    gnor_ctrl_t ctrl = NULL;
+    gnor_channel_t ch = NULL;   /* channel 0 */
+    gnor_channel_t ch1 = NULL;  /* channel 1, for Phase 4 cross-channel read */
+    gnor_options_t options;
     const char *transport = "rdma";
     char *traddr = NULL;
     char *trsvcid = NULL;
@@ -419,8 +419,8 @@ int main(int argc, char *argv[])
     char gpu_pcie_buf[32];
     int long_index = 0, opt;
     int ret;
-    struct nvmf_gpu_channel_desc h_ctx;
-    struct nvmf_gpu_channel_desc h_ctx1;  /* channel 1 context for Phase 4 */
+    struct gnor_gpu_channel_desc h_ctx;
+    struct gnor_gpu_channel_desc h_ctx1;  /* channel 1 context for Phase 4 */
     struct gpu_verify_result *d_result = NULL;
     struct gpu_verify_result h_result = {0};
 
@@ -465,62 +465,62 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    options = nvmf_options_init();
+    options = gnor_options_init();
     if (!options) {
         fprintf(stderr, "Failed to allocate options\n");
         return 1;
     }
-    nvmf_options_set_transport(options, transport);
-    nvmf_options_set_traddr(options, traddr);
-    nvmf_options_set_trsvcid(options, trsvcid);
-    nvmf_options_set_trnqn(options, nqn);
+    gnor_options_set_transport(options, transport);
+    gnor_options_set_traddr(options, traddr);
+    gnor_options_set_trsvcid(options, trsvcid);
+    gnor_options_set_trnqn(options, nqn);
 
     /* DOCA Native requires gpu_pcie_addr; auto-detect from CUDA if not provided */
     if (gpu_pcie && gpu_pcie[0]) {
-        nvmf_options_set_gpu_pcie_addr(options, gpu_pcie);
-    } else if (nvmf_get_gpu_pcie_addr_from_cuda(gpu_pcie_buf, sizeof(gpu_pcie_buf)) == 0) {
-        nvmf_options_set_gpu_pcie_addr(options, gpu_pcie_buf);
+        gnor_options_set_gpu_pcie_addr(options, gpu_pcie);
+    } else if (gnor_get_gpu_pcie_addr_from_cuda(gpu_pcie_buf, sizeof(gpu_pcie_buf)) == 0) {
+        gnor_options_set_gpu_pcie_addr(options, gpu_pcie_buf);
         printf("Auto-detected GPU PCIe: %s\n", gpu_pcie_buf);
     } else {
         fprintf(stderr, "GPU PCIe address required. Use --gpu-pcie=0000:01:00.0 or ensure CUDA device is available\n");
-        nvmf_options_free(options);
+        gnor_options_free(options);
         return 1;
     }
     if (ib_dev && ib_dev[0]) {
-        nvmf_options_set_ib_dev_name(options, ib_dev);
+        gnor_options_set_ib_dev_name(options, ib_dev);
     }
 
     printf("GPU Path Content Verification Test\n");
     printf("Connecting to %s:%s nqn=%s\n", traddr, trsvcid, nqn);
 
-    ctrl = nvmf_ctrl_create(options);
+    ctrl = gnor_ctrl_create(options);
     if (!ctrl) {
         fprintf(stderr, "Failed to create controller\n");
-        nvmf_options_free(options);
+        gnor_options_free(options);
         return 1;
     }
 
-    ch = nvmf_channel_create_gpu(ctrl);
+    ch = gnor_channel_create_gpu(ctrl);
     if (!ch) {
         fprintf(stderr, "Failed to create GPU channel\n");
-        nvmf_ctrl_release(ctrl);
-        nvmf_options_free(options);
+        gnor_ctrl_release(ctrl);
+        gnor_options_free(options);
         return 1;
     }
 
-    ret = nvmf_gpu_get_channel_desc(ch, &h_ctx);
+    ret = gnor_gpu_get_channel_desc(ch, &h_ctx);
     if (ret != 0) {
         fprintf(stderr, "Failed to get GPU context: %d\n", ret);
         goto cleanup;
     }
 
     /* Phase 4: create channel 1 for cross-channel read verification */
-    ch1 = nvmf_channel_create_gpu(ctrl);
+    ch1 = gnor_channel_create_gpu(ctrl);
     if (!ch1) {
         fprintf(stderr, "Failed to create GPU channel 1 (for cross-channel test)\n");
         goto cleanup;
     }
-    ret = nvmf_gpu_get_channel_desc(ch1, &h_ctx1);
+    ret = gnor_gpu_get_channel_desc(ch1, &h_ctx1);
     if (ret != 0) {
         fprintf(stderr, "Failed to get GPU context for channel 1: %d\n", ret);
         goto cleanup;
@@ -624,10 +624,10 @@ int main(int argc, char *argv[])
     cudaFree(d_result);
 
 cleanup:
-    if (ch1) nvmf_channel_destroy(ch1);
-    if (ch) nvmf_channel_destroy(ch);
-    if (ctrl) nvmf_ctrl_release(ctrl);
-    nvmf_options_free(options);
+    if (ch1) gnor_channel_destroy(ch1);
+    if (ch) gnor_channel_destroy(ch);
+    if (ctrl) gnor_ctrl_release(ctrl);
+    gnor_options_free(options);
 
     if (h_result.write_ret != 0 || h_result.read_ret != 0 || !h_result.content_match ||
         h_result.overwrite_write_ret != 0 || h_result.overwrite_read_ret != 0 || !h_result.overwrite_content_match ||

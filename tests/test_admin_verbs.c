@@ -19,9 +19,9 @@ static uint32_t get_le(const unsigned char *bytes, unsigned int size)
     return value;
 }
 
-void nvmf_admin_queue_init(struct nvmf_queue *queue) {}
-void nvmf_ctrl_set_reset(struct nvmf_ctrl *ctrl, bool reset) { assert(false); }
-void nvmf_ctrl_kick(struct nvmf_ctrl *ctrl) { assert(false); }
+void gnor_admin_queue_init(struct gnor_queue *queue) {}
+void gnor_ctrl_set_reset(struct gnor_ctrl *ctrl, bool reset) { assert(false); }
+void gnor_ctrl_kick(struct gnor_ctrl *ctrl) { assert(false); }
 
 static int post_send(struct ibv_qp *qp, struct ibv_send_wr *wr, struct ibv_send_wr **bad)
 {
@@ -52,7 +52,7 @@ static int post_recv(struct ibv_qp *qp, struct ibv_recv_wr *wr, struct ibv_recv_
     return 0;
 }
 
-static void complete(struct nvmf_request *req, void *opaque)
+static void complete(struct gnor_request *req, void *opaque)
 {
     assert(req->cqe->status == 0);
     completions++;
@@ -60,33 +60,33 @@ static void complete(struct nvmf_request *req, void *opaque)
 
 static void test_reject_data_queues(void)
 {
-    struct nvmf_queue queues[] = {
+    struct gnor_queue queues[] = {
         {.qid = 1, .gpu_only = true}, {.qid = 1}, {.qid = 0, .gpu_only = true}
     };
     for (size_t i = 0; i < ARRAY_SIZE(queues); i++) {
-        struct nvmf_request req = {.queue = &queues[i]};
+        struct gnor_request req = {.queue = &queues[i]};
         /* Invalid queues must be rejected before accessing their private state. */
         queues[i].priv = (void *)(uintptr_t)1;
-        assert(nvmf_rdma_verbs_create_queue(&queues[i]) == -EINVAL);
-        assert(nvmf_rdma_verbs_release_queue(&queues[i]) == -EINVAL);
-        assert(nvmf_rdma_verbs_restart_queue(&queues[i]) == -EINVAL);
-        assert(nvmf_rdma_alloc_request(&queues[i]) == NULL);
-        assert(nvmf_rdma_queue_request(&req, NULL, 0) == -ENOTSUP);
-        assert(nvmf_rdma_process_queue(&queues[i], POLLOUT) == -ENOTSUP);
-        assert(nvmf_rdma_queue_event(&queues[i]) == -EINVAL);
+        assert(gnor_rdma_verbs_create_queue(&queues[i]) == -EINVAL);
+        assert(gnor_rdma_verbs_release_queue(&queues[i]) == -EINVAL);
+        assert(gnor_rdma_verbs_restart_queue(&queues[i]) == -EINVAL);
+        assert(gnor_rdma_alloc_request(&queues[i]) == NULL);
+        assert(gnor_rdma_queue_request(&req, NULL, 0) == -ENOTSUP);
+        assert(gnor_rdma_process_queue(&queues[i], POLLOUT) == -ENOTSUP);
+        assert(gnor_rdma_queue_event(&queues[i]) == -EINVAL);
     }
 }
 
 static void test_admin_commands(void)
 {
-    struct nvmf_ctrl_options opts = {0};
-    struct nvmf_ctrl ctrl = {.opts = &opts};
-    struct nvmf_queue queue = {0};
+    struct gnor_ctrl_options opts = {0};
+    struct gnor_ctrl ctrl = {.opts = &opts};
+    struct gnor_queue queue = {0};
     struct ibv_context context = {0};
     struct ibv_qp qp = {.context = &context};
     struct ibv_cq cq = {.context = &context};
     struct ibv_mr cmd_mr = {.lkey = 11}, data_mr = {.rkey = 22}, cqe_mr = {.lkey = 33};
-    struct nvmf_rdma_queue rdma = {
+    struct gnor_rdma_queue rdma = {
         .queue = &queue, .qp = &qp, .cq = &cq,
         .cmd_mr = &cmd_mr, .data_mr = &data_mr, .cqe_mr = &cqe_mr
     };
@@ -97,10 +97,10 @@ static void test_admin_commands(void)
     context.ops.post_send = post_send;
     context.ops.post_recv = post_recv;
     context.ops.poll_cq = poll_cq;
-    assert(nvmf_queue_init(&queue, &ctrl, 0) == 0);
+    assert(gnor_queue_init(&queue, &ctrl, 0) == 0);
     queue.priv = &rdma;
-    queue.slab_req = slab_create("test requests", sizeof(struct nvmf_request), NVME_AQ_DEPTH);
-    rdma.slab_priv = slab_create("test capsules", sizeof(struct nvmf_rdma_priv), NVME_AQ_DEPTH);
+    queue.slab_req = slab_create("test requests", sizeof(struct gnor_request), NVME_AQ_DEPTH);
+    rdma.slab_priv = slab_create("test capsules", sizeof(struct gnor_rdma_priv), NVME_AQ_DEPTH);
     rdma.buddy = buddy_create(2, PAGESIZE);
     assert(queue.slab_req && rdma.slab_priv && rdma.buddy);
     data_mr.addr = buddy_base(rdma.buddy);
@@ -110,8 +110,8 @@ static void test_admin_commands(void)
         size_t bytes = i == 0 ? sizeof(struct nvmf_connect_data) : (i == 1 ? 4096 : 0);
         struct iovec iov = {.iov_base = buffer, .iov_len = bytes};
         struct nvme_completion cqe = {0};
-        struct nvmf_request *req = nvmf_rdma_alloc_request(&queue);
-        struct nvmf_rdma_priv *priv;
+        struct gnor_request *req = gnor_rdma_alloc_request(&queue);
+        struct gnor_rdma_priv *priv;
         assert(req != NULL);
         req->queue = &queue;
         req->cb = complete;
@@ -120,8 +120,8 @@ static void test_admin_commands(void)
             req->cmd->connect.fctype = nvme_fabrics_type_connect;
         }
         memset(buffer, 0x5a, sizeof(buffer));
-        assert(nvmf_rdma_queue_request(req, bytes ? &iov : NULL, bytes ? 1 : 0) == 0);
-        assert(nvmf_rdma_process_queue(&queue, POLLOUT) == 0);
+        assert(gnor_rdma_queue_request(req, bytes ? &iov : NULL, bytes ? 1 : 0) == 0);
+        assert(gnor_rdma_process_queue(&queue, POLLOUT) == 0);
         assert(sends == (int)i + 1);
         assert(sent_command.common.opcode == opcodes[i]);
         assert(sent_command.common.flags & NVME_CMD_SGL_METABUF);
@@ -145,19 +145,19 @@ static void test_admin_commands(void)
             .status = IBV_WC_SUCCESS, .opcode = IBV_WC_RECV, .wr_id = (uintptr_t)&cqe
         };
         have_completion = true;
-        assert(nvmf_rdma_cq_event_handler(&queue, &rdma) == 0);
+        assert(gnor_rdma_cq_event_handler(&queue, &rdma) == 0);
         assert(completions == sends && reposts == sends && req->done);
         if (i == 1) {
             memset(expected, 0xa5, bytes);
             assert(memcmp(buffer, expected, bytes) == 0);
         }
         assert(list_empty(&queue.inflight));
-        nvmf_rdma_free_request(req);
+        gnor_rdma_free_request(req);
     }
     buddy_destroy(rdma.buddy);
     slab_destroy(rdma.slab_priv);
     slab_destroy(queue.slab_req);
-    assert(nvmf_queue_release(&queue) == 0);
+    assert(gnor_queue_release(&queue) == 0);
 }
 
 int main(void)

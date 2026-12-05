@@ -1,7 +1,7 @@
 #include "internal/log.h"
-#include "internal/nvmf-private.h"
+#include "internal/gnor-private.h"
 #include "internal/nvme.h"
-#include "libnvmf/nvmf.h"
+#include "libgnor/gnor.h"
 #include "internal/types.h"
 #include "internal/utils.h"
 
@@ -12,9 +12,9 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
-static void nvmf_connect_admin_queue_cb(struct nvmf_request *req, void *opaque)
+static void gnor_connect_admin_queue_cb(struct gnor_request *req, void *opaque)
 {
-    struct nvmf_ctrl *ctrl = req->queue->ctrl;
+    struct gnor_ctrl *ctrl = req->queue->ctrl;
     struct nvme_completion *cqe = req->cqe;
 
     log_trace();
@@ -29,10 +29,10 @@ static void nvmf_connect_admin_queue_cb(struct nvmf_request *req, void *opaque)
     log_debug("queue[%d]connect admin queue, cntlid: %d\n", req->queue->qid, ctrl->cntlid);
 }
 
-static int nvmf_connect_admin_queue_req(struct nvmf_request *req, struct nvmf_queue *queue,
+static int gnor_connect_admin_queue_req(struct gnor_request *req, struct gnor_queue *queue,
                                         struct nvmf_connect_data *data)
 {
-    struct nvmf_ctrl *ctrl = queue->ctrl;
+    struct gnor_ctrl *ctrl = queue->ctrl;
     struct nvme_command *cmd = req->cmd;
     int ret = 0;
 
@@ -49,39 +49,39 @@ static int nvmf_connect_admin_queue_req(struct nvmf_request *req, struct nvmf_qu
     strncpy(data->hostnqn, ctrl->opts->hostnqn, NVMF_NQN_SIZE);
 
     req->queue = queue;
-    req->cb = nvmf_connect_admin_queue_cb;
+    req->cb = gnor_connect_admin_queue_cb;
     req->opaque = NULL;
 
     return ret;
 }
 
-int nvmf_connect_admin_queue(struct nvmf_queue *queue)
+int gnor_connect_admin_queue(struct gnor_queue *queue)
 {
-    struct nvmf_request *req;
+    struct gnor_request *req;
     struct nvme_completion *cqe;
     struct nvmf_connect_data *data;
-    struct nvmf_ctrl *ctrl;
+    struct gnor_ctrl *ctrl;
     struct iovec iov;
     int ret = 0;
 
     log_trace();
-    data = (struct nvmf_connect_data *)nvmf_calloc(1, sizeof(*data));
+    data = (struct nvmf_connect_data *)gnor_calloc(1, sizeof(*data));
     if (!data) {
         return -ENOMEM;
     }
 
     ctrl = queue->ctrl;
-    req = nvmf_ctrl_alloc_request(ctrl, queue);
+    req = gnor_ctrl_alloc_request(ctrl, queue);
     if (!req) {
         return -ENOMEM;
     }
 
     iov.iov_base = data;
     iov.iov_len = sizeof(*data);
-    nvmf_connect_admin_queue_req(req, queue, data);
+    gnor_connect_admin_queue_req(req, queue, data);
     ctrl->transport_ops->queue_request(req, &iov, 1);
 
-    ret = nvmf_queue_do_req(req);
+    ret = gnor_queue_do_req(req);
     if (ret < 0) {
         return ret;
     }
@@ -93,13 +93,13 @@ int nvmf_connect_admin_queue(struct nvmf_queue *queue)
         ret = -EIO;
     }
 
-    nvmf_ctrl_free_request(ctrl, req);
-    nvmf_free(data);
+    gnor_ctrl_free_request(ctrl, req);
+    gnor_free(data);
 
     return ret;
 }
 
-static void nvmf_reg_to_ctrl(struct nvmf_ctrl *ctrl, __u32 offset, __u64 res)
+static void gnor_reg_to_ctrl(struct gnor_ctrl *ctrl, __u32 offset, __u64 res)
 {
     switch (offset) {
     case NVME_REG_CAP:
@@ -121,10 +121,10 @@ static void nvmf_reg_to_ctrl(struct nvmf_ctrl *ctrl, __u32 offset, __u64 res)
  * if opaque is NOT NULL, read a __u64 val to opaque.
  * else read reg to set ctrl automatically
  */
-static void nvmf_reg_read32_cb(struct nvmf_request *req, void *opaque)
+static void gnor_reg_read32_cb(struct gnor_request *req, void *opaque)
 {
     struct nvme_completion *cqe = req->cqe;
-    struct nvmf_ctrl *ctrl = req->queue->ctrl;
+    struct gnor_ctrl *ctrl = req->queue->ctrl;
     __u32 *val = (__u32 *)opaque;
     __u64 res;
     __u32 offset = le32toh(req->cmd->prop_get.offset);
@@ -142,10 +142,10 @@ static void nvmf_reg_read32_cb(struct nvmf_request *req, void *opaque)
     }
 
     /* also apply to ctrl */
-    nvmf_reg_to_ctrl(ctrl, offset, res);
+    gnor_reg_to_ctrl(ctrl, offset, res);
 }
 
-static int nvmf_reg_read32_req(struct nvmf_request *req, struct nvmf_queue *queue, __u32 off,
+static int gnor_reg_read32_req(struct gnor_request *req, struct gnor_queue *queue, __u32 off,
                                __u32 *val)
 {
     struct nvme_command *cmd = req->cmd;
@@ -158,29 +158,29 @@ static int nvmf_reg_read32_req(struct nvmf_request *req, struct nvmf_queue *queu
 
     /* run reg read command on admin queue */
     req->queue = queue;
-    req->cb = nvmf_reg_read32_cb;
+    req->cb = gnor_reg_read32_cb;
     req->opaque = val;
 
     return ret;
 }
 
-int nvmf_reg_read32(struct nvmf_ctrl *ctrl, __u32 offset, __u32 *val)
+int gnor_reg_read32(struct gnor_ctrl *ctrl, __u32 offset, __u32 *val)
 {
-    struct nvmf_request *req;
+    struct gnor_request *req;
     struct nvme_completion *cqe;
-    struct nvmf_queue *queue = ctrl->queues; /* admin queue */
+    struct gnor_queue *queue = ctrl->queues; /* admin queue */
     int ret = 0;
 
     log_trace();
-    req = nvmf_ctrl_alloc_request(ctrl, queue);
+    req = gnor_ctrl_alloc_request(ctrl, queue);
     if (!req) {
         return -ENOMEM;
     }
 
-    nvmf_reg_read32_req(req, queue, offset, val);
+    gnor_reg_read32_req(req, queue, offset, val);
     ctrl->transport_ops->queue_request(req, NULL, 0);
 
-    ret = nvmf_queue_do_req(req);
+    ret = gnor_queue_do_req(req);
     if (ret < 0) {
         return ret;
     }
@@ -191,7 +191,7 @@ int nvmf_reg_read32(struct nvmf_ctrl *ctrl, __u32 offset, __u32 *val)
         ret = -EIO;
     }
 
-    nvmf_ctrl_free_request(ctrl, req);
+    gnor_ctrl_free_request(ctrl, req);
 
     return ret;
 }
@@ -201,10 +201,10 @@ int nvmf_reg_read32(struct nvmf_ctrl *ctrl, __u32 offset, __u32 *val)
  * if opaque is NOT NULL, read a __u64 val to opaque.
  * else read reg to set ctrl automatically
  */
-static void nvmf_reg_read64_cb(struct nvmf_request *req, void *opaque)
+static void gnor_reg_read64_cb(struct gnor_request *req, void *opaque)
 {
     struct nvme_completion *cqe = req->cqe;
-    struct nvmf_ctrl *ctrl = req->queue->ctrl;
+    struct gnor_ctrl *ctrl = req->queue->ctrl;
     __u64 *val = (__u64 *)opaque;
     __u64 res;
     __u32 offset = le32toh(req->cmd->prop_get.offset);
@@ -221,10 +221,10 @@ static void nvmf_reg_read64_cb(struct nvmf_request *req, void *opaque)
         *val = le64toh(cqe->result.u64);
     }
 
-    nvmf_reg_to_ctrl(ctrl, offset, res);
+    gnor_reg_to_ctrl(ctrl, offset, res);
 }
 
-static int nvmf_reg_read64_req(struct nvmf_request *req, struct nvmf_queue *queue, __u32 offset,
+static int gnor_reg_read64_req(struct gnor_request *req, struct gnor_queue *queue, __u32 offset,
                                __u64 *val)
 {
     struct nvme_command *cmd = req->cmd;
@@ -237,29 +237,29 @@ static int nvmf_reg_read64_req(struct nvmf_request *req, struct nvmf_queue *queu
     cmd->prop_get.offset = htole32(offset);
 
     req->queue = queue;
-    req->cb = nvmf_reg_read64_cb;
+    req->cb = gnor_reg_read64_cb;
     req->opaque = val;
 
     return ret;
 }
 
-int nvmf_reg_read64(struct nvmf_ctrl *ctrl, __u32 offset, __u64 *val)
+int gnor_reg_read64(struct gnor_ctrl *ctrl, __u32 offset, __u64 *val)
 {
-    struct nvmf_request *req;
+    struct gnor_request *req;
     struct nvme_completion *cqe;
-    struct nvmf_queue *queue = ctrl->queues; /* admin queue */
+    struct gnor_queue *queue = ctrl->queues; /* admin queue */
     int ret = 0;
 
     log_trace();
-    req = nvmf_ctrl_alloc_request(ctrl, queue);
+    req = gnor_ctrl_alloc_request(ctrl, queue);
     if (!req) {
         return -ENOMEM;
     }
 
-    nvmf_reg_read64_req(req, queue, offset, val);
+    gnor_reg_read64_req(req, queue, offset, val);
     ctrl->transport_ops->queue_request(req, NULL, 0);
 
-    ret = nvmf_queue_do_req(req);
+    ret = gnor_queue_do_req(req);
     if (ret < 0) {
         return ret;
     }
@@ -270,12 +270,12 @@ int nvmf_reg_read64(struct nvmf_ctrl *ctrl, __u32 offset, __u64 *val)
         ret = -EIO;
     }
 
-    nvmf_ctrl_free_request(ctrl, req);
+    gnor_ctrl_free_request(ctrl, req);
 
     return ret;
 }
 
-static void nvmf_reg_write32_cb(struct nvmf_request *req, void *opaque)
+static void gnor_reg_write32_cb(struct gnor_request *req, void *opaque)
 {
     struct nvme_completion *cqe = req->cqe;
 
@@ -288,7 +288,7 @@ static void nvmf_reg_write32_cb(struct nvmf_request *req, void *opaque)
     log_debug("reg write32 succeed\n");
 }
 
-static int nvmf_reg_write32_req(struct nvmf_request *req, struct nvmf_queue *queue, __u64 off,
+static int gnor_reg_write32_req(struct gnor_request *req, struct gnor_queue *queue, __u64 off,
                                 __u32 val)
 {
     int ret = 0;
@@ -303,28 +303,28 @@ static int nvmf_reg_write32_req(struct nvmf_request *req, struct nvmf_queue *que
 
     req->queue = queue;
     /* no callback argument, retval depends on cqe->status only */
-    req->cb = nvmf_reg_write32_cb;
+    req->cb = gnor_reg_write32_cb;
 
     return ret;
 }
 
-int nvmf_reg_write32(struct nvmf_ctrl *ctrl, __u64 offset, __u64 val)
+int gnor_reg_write32(struct gnor_ctrl *ctrl, __u64 offset, __u64 val)
 {
-    struct nvmf_request *req;
+    struct gnor_request *req;
     struct nvme_completion *cqe;
-    struct nvmf_queue *queue = ctrl->queues; /* admin queue */
+    struct gnor_queue *queue = ctrl->queues; /* admin queue */
     int ret = 0;
 
     log_trace();
-    req = nvmf_ctrl_alloc_request(ctrl, queue);
+    req = gnor_ctrl_alloc_request(ctrl, queue);
     if (!req) {
         return -ENOMEM;
     }
 
-    nvmf_reg_write32_req(req, queue, offset, val);
+    gnor_reg_write32_req(req, queue, offset, val);
     ctrl->transport_ops->queue_request(req, NULL, 0);
 
-    ret = nvmf_queue_do_req(req);
+    ret = gnor_queue_do_req(req);
     if (ret < 0) {
         return ret;
     }
@@ -335,12 +335,12 @@ int nvmf_reg_write32(struct nvmf_ctrl *ctrl, __u64 offset, __u64 val)
         ret = -EIO;
     }
 
-    nvmf_ctrl_free_request(ctrl, req);
+    gnor_ctrl_free_request(ctrl, req);
 
     return ret;
 }
 
-static void nvmf_set_features_cb(struct nvmf_request *req, void *opaque)
+static void gnor_set_features_cb(struct gnor_request *req, void *opaque)
 {
     struct nvme_completion *cqe = req->cqe;
 
@@ -353,7 +353,7 @@ static void nvmf_set_features_cb(struct nvmf_request *req, void *opaque)
     log_debug("set features succeed\n");
 }
 
-static int nvmf_set_features_req(struct nvmf_request *req, struct nvmf_queue *queue, __u32 feature,
+static int gnor_set_features_req(struct gnor_request *req, struct gnor_queue *queue, __u32 feature,
                                  __u32 val)
 {
     int ret = 0;
@@ -366,28 +366,28 @@ static int nvmf_set_features_req(struct nvmf_request *req, struct nvmf_queue *qu
 
     req->queue = queue;
     /* no callback argument, retval depends on cqe->status only */
-    req->cb = nvmf_set_features_cb;
+    req->cb = gnor_set_features_cb;
 
     return ret;
 }
 
-int nvmf_set_features(struct nvmf_ctrl *ctrl, __u32 feature, __u32 val)
+int gnor_set_features(struct gnor_ctrl *ctrl, __u32 feature, __u32 val)
 {
-    struct nvmf_request *req;
+    struct gnor_request *req;
     struct nvme_completion *cqe;
-    struct nvmf_queue *queue = ctrl->queues; /* admin queue */
+    struct gnor_queue *queue = ctrl->queues; /* admin queue */
     int ret = 0;
 
     log_trace();
-    req = nvmf_ctrl_alloc_request(ctrl, queue);
+    req = gnor_ctrl_alloc_request(ctrl, queue);
     if (!req) {
         return -ENOMEM;
     }
 
-    nvmf_set_features_req(req, queue, feature, val);
+    gnor_set_features_req(req, queue, feature, val);
     ctrl->transport_ops->queue_request(req, NULL, 0);
 
-    ret = nvmf_queue_do_req(req);
+    ret = gnor_queue_do_req(req);
     if (ret < 0) {
         return ret;
     }
@@ -398,12 +398,12 @@ int nvmf_set_features(struct nvmf_ctrl *ctrl, __u32 feature, __u32 val)
         ret = -EIO;
     }
 
-    nvmf_ctrl_free_request(ctrl, req);
+    gnor_ctrl_free_request(ctrl, req);
 
     return ret;
 }
 
-static void nvmf_keepalive_cb(struct nvmf_request *req, void *opaque)
+static void gnor_keepalive_cb(struct gnor_request *req, void *opaque)
 {
     struct nvme_completion *cqe = req->cqe;
 
@@ -421,7 +421,7 @@ static void nvmf_keepalive_cb(struct nvmf_request *req, void *opaque)
     log_debug("keepalive succeed\n");
 }
 
-static void nvmf_cmd_identify_to_ctrl(struct nvmf_request *req, struct nvmf_ctrl *ctrl, __u8 cns,
+static void gnor_cmd_identify_to_ctrl(struct gnor_request *req, struct gnor_ctrl *ctrl, __u8 cns,
                                       void *id)
 {
     struct nvme_id_ctrl *idctrl;
@@ -465,8 +465,8 @@ static void nvmf_cmd_identify_to_ctrl(struct nvmf_request *req, struct nvmf_ctrl
         ctrl->nn = le32toh(idctrl->nn);
         ctrl->mdts = idctrl->mdts;
         if (!ctrl->mdts) {
-            ctrl->mdts = NVMF_DEF_MDTS;
-            log_debug("identify mdts 0, align to %d\n", NVMF_DEF_MDTS);
+            ctrl->mdts = GNOR_DEF_MDTS;
+            log_debug("identify mdts 0, align to %d\n", GNOR_DEF_MDTS);
         }
         ctrl->vwc = idctrl->vwc;
         ctrl->ioccsz = le32toh(idctrl->ioccsz);
@@ -482,15 +482,15 @@ static void nvmf_cmd_identify_to_ctrl(struct nvmf_request *req, struct nvmf_ctrl
 
     case NVME_ID_CNS_NS_ACTIVE_LIST:
         maxnn = sizeof(struct nvme_id_ctrl) / sizeof(__u32);
-        nn = NVMF_MIN(ctrl->nn, maxnn);
+        nn = GNOR_MIN(ctrl->nn, maxnn);
         idx = 0;
 
         if (ctrl->nslist) {
-            nvmf_free(ctrl->nslist);
+            gnor_free(ctrl->nslist);
         }
 
         ctrl->nscount = 0;
-        ctrl->nslist = (struct nvme_ns *)nvmf_calloc(nn, sizeof(struct nvme_ns));
+        ctrl->nslist = (struct nvme_ns *)gnor_calloc(nn, sizeof(struct nvme_ns));
         ns = ctrl->nslist;
 
         for (nsid = (__le32 *)id; idx < nn; nsid++, idx++) {
@@ -512,7 +512,7 @@ static void nvmf_cmd_identify_to_ctrl(struct nvmf_request *req, struct nvmf_ctrl
     }
 }
 
-static void nvmf_identify_cb(struct nvmf_request *req, void *opaque)
+static void gnor_identify_cb(struct gnor_request *req, void *opaque)
 {
     struct nvme_id_ctrl *id;
     struct nvme_completion *cqe = req->cqe;
@@ -530,10 +530,10 @@ static void nvmf_identify_cb(struct nvmf_request *req, void *opaque)
 
     log_debug("cmd identify succeed\n");
 
-    nvmf_cmd_identify_to_ctrl(req, req->queue->ctrl, cns, id);
+    gnor_cmd_identify_to_ctrl(req, req->queue->ctrl, cns, id);
 }
 
-static int nvmf_identify_req(struct nvmf_request *req, struct nvmf_queue *queue, __u8 cns,
+static int gnor_identify_req(struct gnor_request *req, struct gnor_queue *queue, __u8 cns,
                              struct nvme_ns *ns)
 {
     struct nvme_command *cmd = req->cmd;
@@ -553,47 +553,47 @@ static int nvmf_identify_req(struct nvmf_request *req, struct nvmf_queue *queue,
     }
 
     req->queue = queue;
-    req->cb = nvmf_identify_cb;
+    req->cb = gnor_identify_cb;
     req->opaque = ns;
 
     return ret;
 }
 
-int nvmf_identify(struct nvmf_ctrl *ctrl, __u8 cns, struct nvme_ns *ns)
+int gnor_identify(struct gnor_ctrl *ctrl, __u8 cns, struct nvme_ns *ns)
 {
-    struct nvmf_request *req;
+    struct gnor_request *req;
     struct nvme_id_ctrl *id;
-    struct nvmf_queue *queue = ctrl->queues; /* admin queue */
+    struct gnor_queue *queue = ctrl->queues; /* admin queue */
     struct iovec iov;
     int ret = 0;
 
-    log_debug("nvmf identify cns %d\n", cns);
-    id = (struct nvme_id_ctrl *)nvmf_calloc(1, sizeof(*id));
+    log_debug("gnor identify cns %d\n", cns);
+    id = (struct nvme_id_ctrl *)gnor_calloc(1, sizeof(*id));
     if (!id) {
         return -ENOMEM;
     }
 
-    req = nvmf_ctrl_alloc_request(ctrl, queue);
+    req = gnor_ctrl_alloc_request(ctrl, queue);
     if (!req) {
-        nvmf_free(id);
+        gnor_free(id);
         return -ENOMEM;
     }
 
     iov.iov_base = id;
     iov.iov_len = sizeof(*id);
-    nvmf_identify_req(req, queue, cns, ns);
+    gnor_identify_req(req, queue, cns, ns);
     ctrl->transport_ops->queue_request(req, &iov, 1);
 
-    ret = nvmf_queue_do_req(req);
-    nvmf_ctrl_free_request(ctrl, req);
-    nvmf_free(id);
+    ret = gnor_queue_do_req(req);
+    gnor_ctrl_free_request(ctrl, req);
+    gnor_free(id);
 
     return ret;
 }
 
-int nvmf_channel_depth(nvmf_channel_t ch)
+int gnor_channel_depth(gnor_channel_t ch)
 {
-    struct nvmf_channel *_ch = (struct nvmf_channel *)ch;
+    struct gnor_channel *_ch = (struct gnor_channel *)ch;
 
     if (!_ch || !_ch->queue) {
         return -EINVAL;
@@ -602,7 +602,7 @@ int nvmf_channel_depth(nvmf_channel_t ch)
     return _ch->queue->qsize;
 }
 
-int nvmf_ns_identify(struct nvmf_ctrl *ctrl)
+int gnor_ns_identify(struct gnor_ctrl *ctrl)
 {
     unsigned int idx;
     int ret = 0;
@@ -612,7 +612,7 @@ int nvmf_ns_identify(struct nvmf_ctrl *ctrl)
     }
 
     for (idx = 0; idx < ctrl->nscount; idx++) {
-        ret = nvmf_identify(ctrl, NVME_ID_CNS_NS, &ctrl->nslist[idx]);
+        ret = gnor_identify(ctrl, NVME_ID_CNS_NS, &ctrl->nslist[idx]);
         if (ret) {
             return ret;
         }
@@ -622,16 +622,16 @@ int nvmf_ns_identify(struct nvmf_ctrl *ctrl)
 }
 
 
-struct nvmf_request *nvmf_keepalive_async(struct nvmf_queue *queue,
+struct gnor_request *gnor_keepalive_async(struct gnor_queue *queue,
                                           void (*cb)(unsigned short status, void *opaque),
                                           void *opaque)
 {
-    struct nvmf_request *req;
+    struct gnor_request *req;
     struct nvme_command *cmd;
-    struct nvmf_ctrl *ctrl = queue->ctrl;
+    struct gnor_ctrl *ctrl = queue->ctrl;
 
     log_trace();
-    req = nvmf_ctrl_alloc_request(ctrl, queue);
+    req = gnor_ctrl_alloc_request(ctrl, queue);
     if (!req) {
         return NULL;
     }
@@ -641,14 +641,14 @@ struct nvmf_request *nvmf_keepalive_async(struct nvmf_queue *queue,
     cmd->common.opcode = nvme_admin_keep_alive;
 
     req->queue = queue;
-    req->cb = nvmf_keepalive_cb;
+    req->cb = gnor_keepalive_cb;
     req->opaque = NULL;
     req->ucb = cb;
     req->uopaque = opaque;
 
     /* keepalive request always run in admin queue */
     if (ctrl->transport_ops->queue_request(req, NULL, 0)) {
-        nvmf_ctrl_free_request(ctrl, req);
+        gnor_ctrl_free_request(ctrl, req);
         return NULL;
     }
 
