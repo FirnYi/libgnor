@@ -499,7 +499,7 @@ static int nvmf_gpu_setup_pools(struct nvmf_channel *ch, struct nvmf_gpu_channel
 }
 
 /*
- * Pre-post qsize RECV for IO completion (align with CPU path: nvmf_rdma_queue_buffer_setup).
+ * Pre-post qsize RECV for GPU I/O completion.
  * Must run before Connect (Connect uses slot 0's recv) and before any IO.
  */
 __global__ void nvmf_gpu_doca_prepost_recv_kernel(struct doca_gpu_dev_rdma *gpu_rdma,
@@ -1029,7 +1029,7 @@ extern "C" int nvmf_gpu_channel_init(struct nvmf_channel *ch)
         }
         cudaMemset(gch->req_state.slot_bind_cid, 0, sizeof(uint32_t) * gch->req_state.slot_count);
 
-        /* Pre-post qsize RECV (align with CPU path: nvmf_rdma_queue_buffer_setup) */
+        /* Pre-post qsize RECV for GPU I/O */
         nvmf_gpu_doca_prepost_recv_kernel<<<1, 1>>>(
             (struct doca_gpu_dev_rdma *)gch->gpu_rdma,
             (struct doca_gpu_buf_arr *)gch->recv_pool.buf_arr_gpu,

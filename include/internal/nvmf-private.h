@@ -57,23 +57,8 @@ enum nvmf_transport_type {
     NVMF_TRANSPORT_MAX,
 };
 
-enum nvmf_channel_type {
-    NVMF_CHANNEL_CPU = 0,
-    NVMF_CHANNEL_GPU = 1,
-};
-
 struct nvmf_channel;
 struct nvmf_request;
-
-/*
- * CPU Channel Private Data.
- * Holds the eventfd and completion list for CPU-based polling and callbacks.
- */
-struct nvmf_cpu_channel {
-    int eventfd;
-    pthread_mutex_t process_lock;
-    struct llist_head complete;
-};
 
 /*
  * GPU Channel Private Data (DOCA Native).
@@ -235,21 +220,8 @@ struct nvme_ns {
 #define REQ_STATE_MAX 7
 
 struct nvmf_request {
-    /* request argument */
-    /*
-     * The queue pointer is always set for every request (admin and I/O):
-     * - It identifies which NVMe queue the command is submitted on.
-     * - It is required by the transport for submission/completion bookkeeping
-     *   (e.g., tag lookup, inflight lists, retransfer on reconnect).
-     *
-     * For I/O issued via the public channel API, req->channel is also set and
-     * describes where user callbacks must run (nvmf_channel_process()).
-     *
-     * For admin/control-path requests, req->channel is NULL and completions are
-     * handled directly in the admin queue thread (nvmf_queue_do_req()).
-     */
+    /* Host admin request; data I/O requests live on the GPU. */
     struct nvmf_queue *queue;
-    struct nvmf_channel *channel;
 
     /* nvme cmd & cqe */
     struct nvme_command *cmd;
@@ -271,7 +243,7 @@ struct nvmf_request {
     /* cb: callback function used by libnvmf */
     void (*cb)(struct nvmf_request *req, void *opaque);
     void *opaque;
-    /* cb: callback function defined by user uplayer */
+    /* Internal admin completion callback (keep-alive). */
     void (*ucb)(__u16 status, void *opaque);
     void *uopaque;
 
@@ -340,23 +312,19 @@ struct nvmf_channel {
      *
      * - node links the channel into ctrl->channels for lifecycle management.
      * - queue points to the NVMe I/O queue (qid >= 1) bound to this channel.
-     * - priv points to either nvmf_cpu_channel or nvmf_gpu_channel depending on type.
+     * - priv points to the GPU channel resources.
      */
     struct list_head node;
     struct nvmf_ctrl *ctrl;
     struct nvmf_queue *queue;
-    enum nvmf_channel_type type;
     /*
-     * Channel-type specific private data.
+     * GPU channel private data.
      */
     void *priv;
 };
 
-int nvmf_cpu_channel_init(struct nvmf_channel *ch);
-void nvmf_cpu_channel_deinit(struct nvmf_channel *ch);
 int nvmf_gpu_channel_init(struct nvmf_channel *ch);
 void nvmf_gpu_channel_deinit(struct nvmf_channel *ch);
-void nvmf_channel_complete_req(struct nvmf_request *req);
 
 /* typically, thread eventfd, io queue fd, io queue ctrl fd(Ex, rdma cma) */
 #define PFDMAX 3
@@ -369,13 +337,13 @@ struct nvmf_queue {
     int nr_inflight;
     /* maintained by queue thread */
     unsigned char state;
-    /* admin thread tell the io-thread should stop or not */
+    /* Stop the host admin worker. */
     bool should_stop;
 
     /* list for pfds */
     struct list_head pfds;
 
-    /* thread per queue */
+    /* Only qid 0 has a host worker; GPU I/O queues are device-driven. */
     pthread_t thread;
     bool thread_started;
     /* eventfd to kick queue */
@@ -465,31 +433,17 @@ int nvmf_transport_register(struct nvmf_transport_ops *ops);
 void nvmf_transport_unregister(struct nvmf_transport_ops *ops);
 struct nvmf_transport_ops *nvmf_transport_lookup(enum nvmf_transport_type type);
 void nvmf_transport_rdma_init(void);
-void *nvmf_rdma_mem_alloc(struct nvmf_queue *queue, size_t size);
 int nvmf_rdma_get_gpu_handle(struct nvmf_queue *queue, void **gpu_rdma_out);
-int nvmf_rdma_mem_free(struct nvmf_queue *queue, void *addr);
-bool nvmf_rdma_mem_matches(struct nvmf_queue *queue, void *addr, size_t len);
-int nvmf_rdma_mem_register_ptr(struct nvmf_queue *queue, void *addr, size_t len, void **handle_out);
-int nvmf_rdma_mem_unregister_ptr(struct nvmf_queue *queue, void *handle);
-bool nvmf_rdma_mem_lookup(struct nvmf_queue *queue, void *addr, size_t len, void **mr_out);
-int nvmf_rdma_get_qp_cq(struct nvmf_queue *queue, void **qp, void **cq);
-int nvmf_rdma_get_pd(struct nvmf_queue *queue, void **pd);
 
 /* ctrl API */
 int nvmf_ctrl_enable(struct nvmf_ctrl *ctrl);
 int nvmf_ctrl_identify(struct nvmf_ctrl *ctrl);
 int nvmf_ctrl_set_io_queues(struct nvmf_ctrl *ctrl, int queues);
-int nvmf_channel_do_req(struct nvmf_request *req);
 void nvmf_ctrl_kick(struct nvmf_ctrl *ctrl);
 void nvmf_ctrl_set_reset(struct nvmf_ctrl *ctrl, bool reset);
 static inline void nvmf_req_set_done(struct nvmf_request *req, bool done)
 {
     __atomic_store_n(&req->done, done, __ATOMIC_SEQ_CST);
-}
-
-static inline bool nvmf_req_get_done(struct nvmf_request *req)
-{
-    return __atomic_load_n(&req->done, __ATOMIC_SEQ_CST);
 }
 
 static inline struct nvmf_request *nvmf_ctrl_alloc_request(struct nvmf_ctrl *ctrl,
@@ -513,7 +467,6 @@ static inline void nvmf_ctrl_free_request(struct nvmf_ctrl *ctrl, struct nvmf_re
 
 /* fabric API */
 int nvmf_connect_admin_queue(struct nvmf_queue *queue);
-int nvmf_connect_io_queue(struct nvmf_queue *queue);
 /* DOCA Native: GPU Connect for gpu_only IO queues (ch must have gch initialized) */
 int nvmf_doca_connect_io_queue(struct nvmf_queue *queue, struct nvmf_channel *ch);
 int nvmf_reg_read32(struct nvmf_ctrl *ctrl, __u32 offset, __u32 *val);
@@ -554,7 +507,6 @@ int nvmf_queue_set_event(struct nvmf_queue *queue, int fd,
 int nvmf_queue_set_error(void *arg);
 void nvmf_queue_retransfer_save(struct nvmf_queue *queue);
 void nvmf_queue_retransfer_restore(struct nvmf_queue *queue);
-void nvmf_channel_kick(struct nvmf_channel *ch);
 
 static inline bool nvmf_queue_is_idle(struct nvmf_queue *queue)
 {

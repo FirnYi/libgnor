@@ -231,9 +231,10 @@ int nvmf_queue_init(struct nvmf_queue *queue, struct nvmf_ctrl *ctrl, unsigned i
 
     queue->ctrl = ctrl;
     queue->qid = qid;
-    queue->gpu_only = false;
+    queue->gpu_only = (qid != 0);
     queue->state = QUEUE_STATE_UNINITIALIZED;
     queue->thread_started = false;
+    queue->should_stop = false;
 
     efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd < 0) {
@@ -512,7 +513,12 @@ static void *nvmf_queue_thread(void *arg)
 
 int nvmf_queue_thread_start(struct nvmf_queue *queue)
 {
-    int ret = pthread_create(&queue->thread, NULL, nvmf_queue_thread, queue);
+    int ret;
+
+    if (!queue || queue->qid != 0 || queue->gpu_only) {
+        return -ENOTSUP;
+    }
+    ret = pthread_create(&queue->thread, NULL, nvmf_queue_thread, queue);
     if (ret == 0) {
         queue->thread_started = true;
     }

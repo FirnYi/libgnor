@@ -1,6 +1,6 @@
 # libgnor
 
-面向 CPU/GPU 的 NVMe-oF RDMA 客户端库。当前构建目标和公开头文件沿用 `libnvmf` 名称 (等待后续提交统一为libgnor)。
+由 GPU 直接发起数据 I/O 的 NVMe-oF RDMA 客户端库。当前构建目标和公开头文件沿用 `libnvmf` 名称 (等待后续提交统一为libgnor)。
 
 客户端构建需要 CUDA、DOCA GPUNetIO/RDMA、Verbs 和 RDMA CM；配置入口为 `CMakeLists.txt`。
 SPDK 不参与客户端构建，是可选的服务端及集成验证依赖。
@@ -14,8 +14,19 @@ cmake -S . -B build
 cmake --build build -j"$(nproc)"
 ```
 
-只构建客户端时不需要初始化 SPDK。当前主库 CMake 的 CPU 示例也链接 CUDA/DOCA
-相关库，不代表 CPU 示例可在没有这些构建依赖时独立编译。
+只构建客户端时不需要初始化 SPDK。CPU 负责控制器初始化、admin queue、Identify、
+keep-alive 和 GPU 资源准备；数据 I/O 的提交与完成处理在 GPU 上执行。
+CPU 数据 I/O API、CPU channel、CPU-to-GPU 数据示例和独立 Identify 示例已移除。
+GPU 外部缓冲区的主机注册接口仍然保留。
+
+当前构建的示例为 `nvmf-gpu-io`、`nvmf-gpu-io-verify`、`nvmf-fio-gpu` 和
+`nvmf-fio-gpu-replica`。建议使用新的构建目录，避免把旧目录残留的 CPU 示例误认为本次产物。
+
+应用可通过 `nvmf_ctrl_fd()` 监听主机控制器事件，并调用 `nvmf_ctrl_process()` 处理。
+该函数现在返回 `int`：正常为 0，失败为负 errno。存在 GPU channel 时不支持自动重连，
+需要恢复时返回 `-ENOTSUP`；库不会在运行中的 GPU kernel 背后重建 QP 或重放数据请求。
+应用应停止并同步 GPU 工作，释放外部 GPU 缓冲区，再销毁并重新创建 channel/controller。
+GPU I/O 完成仍通过设备端 poll 接口处理。
 
 ## 连接 SPDK target
 

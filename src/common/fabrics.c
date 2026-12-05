@@ -2,7 +2,6 @@
 #include "internal/nvmf-private.h"
 #include "internal/nvme.h"
 #include "libnvmf/nvmf.h"
-#include "libnvmf/nvmf_cpu.h"
 #include "internal/types.h"
 #include "internal/utils.h"
 
@@ -91,88 +90,6 @@ int nvmf_connect_admin_queue(struct nvmf_queue *queue)
     if (cqe->status != NVME_SC_SUCCESS) {
         log_error("queue[%d]connect admin queue error, status 0x%x\n", queue->qid,
                   le16toh(cqe->status));
-        ret = -EIO;
-    }
-
-    nvmf_ctrl_free_request(ctrl, req);
-    nvmf_free(data);
-
-    return ret;
-}
-
-static void nvmf_connect_io_queue_cb(struct nvmf_request *req, void *opaque)
-{
-    struct nvme_completion *cqe = req->cqe;
-
-    log_trace();
-
-    if (cqe->status != NVME_SC_SUCCESS) {
-        log_error("queue[%d]connect io queue error, status 0x%x\n", req->queue->qid, cqe->status);
-        return;
-    }
-
-    assert(req->queue->qid == le16toh(req->cmd->connect.qid));
-    log_debug("queue[%d]connect io queue\n", le16toh(req->cmd->connect.qid));
-}
-
-static int nvmf_connect_io_queue_req(struct nvmf_request *req, struct nvmf_queue *queue,
-                                     struct nvmf_connect_data *data)
-{
-    struct nvmf_ctrl *ctrl = queue->ctrl;
-    struct nvme_command *cmd = req->cmd;
-    int ret = 0;
-
-    cmd->connect.opcode = nvme_fabrics_command;
-    cmd->connect.fctype = nvme_fabrics_type_connect;
-    cmd->connect.qid = htole16(queue->qid);
-    cmd->connect.sqsize = htole16(queue->qsize - 1);
-
-    data->hostid = ctrl->opts->uuid;
-    data->cntlid = htole16(ctrl->cntlid);
-    strncpy(data->subsysnqn, ctrl->opts->trnqn, NVMF_NQN_SIZE);
-    strncpy(data->hostnqn, ctrl->opts->hostnqn, NVMF_NQN_SIZE);
-
-    req->queue = queue;
-    req->cb = nvmf_connect_io_queue_cb;
-    req->opaque = NULL;
-
-    return ret;
-}
-
-int nvmf_connect_io_queue(struct nvmf_queue *queue)
-{
-    struct nvmf_request *req;
-    struct nvme_completion *cqe;
-    struct nvmf_connect_data *data;
-    struct nvmf_ctrl *ctrl;
-    struct iovec iov;
-    int ret = 0;
-
-    log_trace();
-    data = (struct nvmf_connect_data *)nvmf_calloc(1, sizeof(*data));
-    if (!data) {
-        return -ENOMEM;
-    }
-
-    ctrl = queue->ctrl;
-    req = nvmf_ctrl_alloc_request(ctrl, queue);
-    if (!req) {
-        return -ENOMEM;
-    }
-
-    iov.iov_base = data;
-    iov.iov_len = sizeof(*data);
-    nvmf_connect_io_queue_req(req, queue, data);
-    ctrl->transport_ops->queue_request(req, &iov, 1);
-
-    ret = nvmf_queue_do_req(req);
-    if (ret < 0) {
-        return ret;
-    }
-
-    cqe = req->cqe;
-    if (cqe->status != NVME_SC_SUCCESS) {
-        log_error("queue[%d]connect error, status 0x%x\n", queue->qid, le16toh(cqe->status));
         ret = -EIO;
     }
 
@@ -674,25 +591,6 @@ int nvmf_identify(struct nvmf_ctrl *ctrl, __u8 cns, struct nvme_ns *ns)
     return ret;
 }
 
-int nvmf_req_set_timeout(nvmf_req_t req, unsigned int ms)
-{
-    struct nvmf_request *_req = (struct nvmf_request *)req;
-
-    _req->timeout = ms;
-
-    return _req->timeout;
-}
-
-int nvmf_req_free(nvmf_req_t req)
-{
-    int ret = 0;
-    struct nvmf_request *_req = (struct nvmf_request *)req;
-
-    nvmf_ctrl_free_request(_req->queue->ctrl, req);
-
-    return ret;
-}
-
 int nvmf_channel_depth(nvmf_channel_t ch)
 {
     struct nvmf_channel *_ch = (struct nvmf_channel *)ch;
@@ -702,17 +600,6 @@ int nvmf_channel_depth(nvmf_channel_t ch)
     }
 
     return _ch->queue->qsize;
-}
-
-int nvmf_channel_nr_inflight(nvmf_channel_t ch)
-{
-    struct nvmf_channel *_ch = (struct nvmf_channel *)ch;
-
-    if (!_ch || !_ch->queue) {
-        return -EINVAL;
-    }
-
-    return _ch->queue->nr_inflight;
 }
 
 int nvmf_ns_identify(struct nvmf_ctrl *ctrl)

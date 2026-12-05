@@ -10,7 +10,7 @@ int nvmf_rdma_admin_create_queue(struct nvmf_queue *queue)
         return -EINVAL;
     }
 
-    return nvmf_rdma_verbs_create_queue(queue, sizeof(struct nvme_command), NVME_AQ_DEPTH, 2);
+    return nvmf_rdma_verbs_create_queue(queue);
 }
 
 int nvmf_rdma_admin_release_queue(struct nvmf_queue *queue)

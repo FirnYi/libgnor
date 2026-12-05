@@ -66,12 +66,10 @@ endif()
 set(LIBNVMF_SOURCES
     src/common/buddy.c
     src/common/channel.c
-    src/cpu/channel_cpu.c
     src/gpu/channel_gpu.cu
     src/gpu/mem_gpu.cu
     src/common/ctrl.c
     src/common/fabrics.c
-    src/cpu/io_cpu.c
     src/gpu/io_gpu.cu
     src/common/options.c
     src/common/queue.c
@@ -81,7 +79,6 @@ set(LIBNVMF_SOURCES
     src/common/transport-rdma_verbs.c
     src/host/transport-rdma_admin.c
     src/gpu/transport-rdma_gpu.c
-    src/cpu/transport-rdma_cpu.c
     src/common/transport.c
     src/common/utils.c
 )
@@ -172,33 +169,7 @@ set_target_properties(nvmf_static PROPERTIES
 
 add_custom_target(libnvmf DEPENDS nvmf_shared nvmf_static)
 
-# Examples - link nvmf_static (same as GPU examples). Using nvmf_shared causes
-# CUDA RegisterLinkedBinary to run when .so loads and can segfault; static link
-# runs init in executable context.
-add_executable(nvmf-fio examples/nvmf-fio.c)
-target_link_libraries(nvmf-fio nvmf_static ${DOCA_GPUNETIO_LIBRARY}
-    -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
-    ${DOCA_COMMON_LIBRARY} ${DOCA_RDMA_LIBRARY})
-
-add_executable(nvmf-fio-cpu-to-gpu examples/nvmf-fio-cpu-to-gpu.cu)
-set_target_properties(nvmf-fio-cpu-to-gpu PROPERTIES LINKER_LANGUAGE CUDA)
-set_target_properties(nvmf-fio-cpu-to-gpu PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
-target_include_directories(nvmf-fio-cpu-to-gpu PRIVATE ${DOCA_DIR}/include)
-target_link_libraries(nvmf-fio-cpu-to-gpu nvmf_static ${DOCA_GPUNETIO_LIBRARY}
-    -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
-    ${DOCA_COMMON_LIBRARY} ${DOCA_RDMA_LIBRARY})
-target_compile_options(nvmf-fio-cpu-to-gpu PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
-
-add_executable(nvmf-io examples/nvmf-io.c)
-target_link_libraries(nvmf-io nvmf_static ${DOCA_GPUNETIO_LIBRARY}
-    -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
-    ${DOCA_COMMON_LIBRARY} ${DOCA_RDMA_LIBRARY})
-
-add_executable(nvmf-identify examples/nvmf-identify.c)
-target_link_libraries(nvmf-identify nvmf_static ${DOCA_GPUNETIO_LIBRARY}
-    -Wl,--whole-archive ${DOCA_GPUNETIO_DEVICE_LIBRARY} -Wl,--no-whole-archive
-    ${DOCA_COMMON_LIBRARY} ${DOCA_RDMA_LIBRARY})
-
+# GPU examples use static linking for CUDA device code.
 add_executable(nvmf-gpu-io examples/nvmf-gpu-io.cu)
 set_target_properties(nvmf-gpu-io PROPERTIES LINKER_LANGUAGE CUDA)
 set_target_properties(nvmf-gpu-io PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
@@ -248,10 +219,6 @@ if(NVMF_GPU_VALIDATE_RDMA_ADDR)
 endif()
 
 add_custom_target(examples DEPENDS
-    nvmf-fio
-    nvmf-fio-cpu-to-gpu
-    nvmf-io
-    nvmf-identify
     nvmf-gpu-io
     nvmf-gpu-io-verify
     nvmf-fio-gpu

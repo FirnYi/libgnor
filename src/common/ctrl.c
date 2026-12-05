@@ -225,91 +225,28 @@ static int nvmf_restart_admin_queue(void *arg)
     return 0;
 }
 
-static int nvmf_restart_io_queue(void *arg)
-{
-    struct nvmf_queue *queue = (struct nvmf_queue *)arg;
-    int ret;
-
-    /* save all inflight request to retransfer queue */
-    nvmf_queue_retransfer_save(queue);
-
-    ret = nvmf_queue_restart(queue);
-    if (ret < 0) {
-        return ret; /* TODO stop all started queues */
-    }
-
-    ret = nvmf_connect_io_queue(queue);
-    if (ret < 0) {
-        return ret; /* TODO stop all started queues */
-    }
-
-    nvmf_queue_retransfer_restore(queue);
-
-    return ret;
-}
-
 static int nvmf_ctrl_reset(struct nvmf_ctrl *ctrl)
 {
-    struct nvmf_queue *queue, **ioqs = NULL;
-    struct nvmf_channel *ch;
-    unsigned int nr_ioq = 0, idx = 0;
+    struct nvmf_queue *queue = ctrl->queues;
     int ret;
 
-    log_error("ctrl reset\n");
-    /* mark all the queue into ERROR state to stop IO processing */
-    queue = ctrl->queues;
-    ret = nvmf_queue_call_function(queue, nvmf_queue_set_error, queue);
-    if (ret < 0) {
-        return ret;
-    }
-
     pthread_mutex_lock(&ctrl->channel_lock);
-    list_for_each_entry (ch, &ctrl->channels, node) {
-        nr_ioq++;
+    if (!list_empty(&ctrl->channels)) {
+        /* Do not tear down resources referenced by running GPU kernels. */
+        log_error("GPU channel recovery requires stopping GPU I/O and recreating the controller\n");
+        pthread_mutex_unlock(&ctrl->channel_lock);
+        return -ENOTSUP;
     }
-    if (nr_ioq) {
-        ioqs = nvmf_calloc(nr_ioq, sizeof(*ioqs));
-        if (!ioqs) {
-            pthread_mutex_unlock(&ctrl->channel_lock);
-            return -ENOMEM;
-        }
 
-        list_for_each_entry (ch, &ctrl->channels, node) {
-            ioqs[idx++] = ch->queue;
-        }
+    ret = nvmf_queue_call_function(queue, nvmf_queue_set_error, queue);
+    if (ret == 0) {
+        ret = nvmf_queue_call_function(queue, nvmf_restart_admin_queue, queue);
+    }
+    if (ret == 0) {
+        nvmf_ctrl_set_reset(ctrl, false);
     }
     pthread_mutex_unlock(&ctrl->channel_lock);
-
-    for (idx = 0; idx < nr_ioq; idx++) {
-        queue = ioqs[idx];
-        ret = nvmf_queue_call_function(queue, nvmf_queue_set_error, queue);
-        if (ret < 0) {
-            nvmf_free(ioqs);
-            return ret;
-        }
-    }
-
-    /* restart cntl */
-    queue = ctrl->queues;
-    ret = nvmf_queue_call_function(queue, nvmf_restart_admin_queue, queue);
-    if (ret < 0) {
-        nvmf_free(ioqs);
-        return ret;
-    }
-
-    for (idx = 0; idx < nr_ioq; idx++) {
-        queue = ioqs[idx];
-        ret = nvmf_queue_call_function(queue, nvmf_restart_io_queue, queue);
-        if (ret) {
-            nvmf_free(ioqs);
-            return -1;
-        }
-    }
-
-    nvmf_ctrl_set_reset(ctrl, false);
-    nvmf_free(ioqs);
-
-    return 0;
+    return ret;
 }
 
 nvmf_ctrl_t nvmf_ctrl_create(nvmf_options_t options)
@@ -442,10 +379,15 @@ int nvmf_ctrl_set_io_queues(struct nvmf_ctrl *ctrl, int queues)
     return ret;
 }
 
-void nvmf_ctrl_process(nvmf_ctrl_t ctrl)
+int nvmf_ctrl_process(nvmf_ctrl_t ctrl)
 {
     struct nvmf_ctrl *__ctrl = (struct nvmf_ctrl *)ctrl;
     uint64_t u = 0;
+    int ret = 0;
+
+    if (!__ctrl) {
+        return -EINVAL;
+    }
 
     log_trace();
     pthread_mutex_lock(&__ctrl->process_lock);
@@ -455,11 +397,12 @@ void nvmf_ctrl_process(nvmf_ctrl_t ctrl)
     read(__ctrl->eventfd, &u, sizeof(u));
 
     if (unlikely(nvmf_ctrl_get_reset(ctrl))) {
-        nvmf_ctrl_reset(ctrl);
+        ret = nvmf_ctrl_reset(ctrl);
     }
 
     nvmf_ctrl_set_running(ctrl, false);
     pthread_mutex_unlock(&__ctrl->process_lock);
+    return ret;
 }
 
 int nvmf_ctrl_fd(nvmf_ctrl_t ctrl)

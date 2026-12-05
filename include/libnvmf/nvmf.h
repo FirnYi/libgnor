@@ -13,9 +13,7 @@ extern "C" {
 typedef void *nvmf_ctrl_t;
 typedef void *nvmf_options_t;
 typedef void *nvmf_channel_t;
-typedef void *nvmf_req_t;
 typedef void *nvmf_gpu_ext_buf_t;
-typedef void *nvmf_mem_handle_t;
 
 /* options API */
 /**
@@ -184,7 +182,7 @@ void nvmf_ctrl_release(nvmf_ctrl_t ctrl);
 /**
  * @brief Get the event file descriptor for driving controller processing.
  *
- * When the fd becomes readable, call nvmf_ctrl_process() to progress completions.
+ * When the fd becomes readable, call nvmf_ctrl_process() and check its return value.
  *
  * @param ctrl Controller handle.
  * @return A valid eventfd on success; negative errno on error.
@@ -192,35 +190,28 @@ void nvmf_ctrl_release(nvmf_ctrl_t ctrl);
 int nvmf_ctrl_fd(nvmf_ctrl_t ctrl);
 
 /**
- * @brief Progress controller completions and invoke user callbacks.
+ * @brief Process host controller events and report recovery errors.
  *
  * Note: It is recommended to call this function from a single thread. If multiple
  * threads call it concurrently, internal serialization will add overhead.
  *
+ * GPU I/O completion callbacks run on the GPU. This call does not poll them.
+ * Automatic recovery with live GPU channels is unsupported. On -ENOTSUP,
+ * stop and synchronize GPU work, release external buffers, then destroy the
+ * channels/controller and recreate them. No GPU resources are rebuilt here.
+ *
  * @param ctrl Controller handle.
+ * @return 0 on success; -ENOTSUP when GPU channels require explicit recreation;
+ *         other negative errno on failure.
  */
-void nvmf_ctrl_process(nvmf_ctrl_t ctrl);
+int nvmf_ctrl_process(nvmf_ctrl_t ctrl);
 
 /* channel API */
-/**
- * @brief Create a CPU channel associated with a controller.
- *
- * A channel is a per-thread (or per-user) I/O completion context:
- * - It is bound to one NVMe I/O queue (qid >= 1).
- * - Async I/O completions submitted on this channel are delivered by invoking
- *   user callbacks from within nvmf_channel_process().
- * - Use nvmf_channel_fd() + poll/epoll to integrate completion processing into
- *   an existing event loop.
- *
- * @param ctrl Controller handle.
- * @return A channel handle on success; NULL on error.
- */
-nvmf_channel_t nvmf_channel_create_cpu(nvmf_ctrl_t ctrl);
 /**
  * @brief Create a GPU channel associated with a controller.
  *
  * The GPU channel uses DOCA Native for GPU-direct I/O and provides
- * a GPU channel descriptor via nvmf_gpu_get_context().
+ * a GPU channel descriptor via nvmf_gpu_get_channel_desc().
  *
  * @param ctrl Controller handle.
  * @return A channel handle on success; NULL on error.
@@ -228,34 +219,13 @@ nvmf_channel_t nvmf_channel_create_cpu(nvmf_ctrl_t ctrl);
 nvmf_channel_t nvmf_channel_create_gpu(nvmf_ctrl_t ctrl);
 
 /**
- * @brief Destroy a channel created by nvmf_channel_create_cpu() or
- * nvmf_channel_create_gpu().
+ * @brief Destroy a channel created by nvmf_channel_create_gpu().
  *
  * The caller must ensure there are no in-flight requests on this channel.
  *
  * @param ch Channel handle.
  */
 void nvmf_channel_destroy(nvmf_channel_t ch);
-
-/**
- * @brief Get the event file descriptor for driving channel processing.
- *
- * When the fd becomes readable, call nvmf_channel_process() to drain completed
- * requests and invoke user callbacks associated with this channel.
- *
- * @param ch Channel handle.
- * @return A valid eventfd on success; negative errno on error.
- */
-int nvmf_channel_fd(nvmf_channel_t ch);
-
-/**
- * @brief Progress channel completions and invoke user callbacks.
- *
- * It is recommended to call this from a single thread per channel.
- *
- * @param ch Channel handle.
- */
-void nvmf_channel_process(nvmf_channel_t ch);
 
 /**
  * @brief Get connected controller id (CNTLID).
@@ -369,9 +339,6 @@ unsigned long nvmf_ns_nsze(nvmf_ctrl_t ctrl, unsigned int nsid);
  */
 unsigned int nvmf_ns_id(nvmf_ctrl_t ctrl);
 
-/* IO API */
-#include "libnvmf/nvmf_cpu.h"
-
 /**
  * @brief Get queue depth for a given channel.
  *
@@ -379,14 +346,6 @@ unsigned int nvmf_ns_id(nvmf_ctrl_t ctrl);
  * @return Queue depth on success; negative errno on error.
  */
 int nvmf_channel_depth(nvmf_channel_t ch);
-
-/**
- * @brief Get number of in-flight requests on a given channel.
- *
- * @param ch Channel handle.
- * @return In-flight request count on success; negative errno on error.
- */
-int nvmf_channel_nr_inflight(nvmf_channel_t ch);
 
 /**
  * @brief Allocate and RDMA-register a GPU buffer for use as an external data buffer.
