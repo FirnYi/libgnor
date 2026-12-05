@@ -90,7 +90,7 @@ int nvmf_rdma_doca_get_devices(void *priv, void **doca_device_out, void **doca_g
 /* Get DOCA devices from queue (returns -ENOTSUP for Verbs path) */
 int nvmf_rdma_get_doca_devices(struct nvmf_queue *queue, void **doca_device_out, void **doca_gpu_out);
 
-/* CPU path Verbs helpers (transport-rdma_cpu.c) */
+/* Shared Verbs helpers (src/common/transport-rdma_verbs.c). */
 int nvmf_rdma_recv_cqe(struct nvmf_rdma_queue *rdma_queue, struct nvme_completion *cqe);
 void *nvmf_rdma_mem_alloc(struct nvmf_queue *queue, size_t size);
 int nvmf_rdma_mem_free(struct nvmf_queue *queue, void *addr);
@@ -102,12 +102,21 @@ int nvmf_rdma_get_qp_cq(struct nvmf_queue *queue, void **qp, void **cq);
 int nvmf_rdma_get_pd(struct nvmf_queue *queue, void **pd);
 int nvmf_rdma_shrink_for_gpu(struct nvmf_queue *queue);
 
-/* CPU path Verbs: queue creation/release (transport-rdma_cpu.c) */
-int nvmf_rdma_verbs_create_queue(struct nvmf_queue *queue);
+/* Host admin entry points (qid 0 only; src/host/transport-rdma_admin.c). */
+int nvmf_rdma_admin_create_queue(struct nvmf_queue *queue);
+int nvmf_rdma_admin_release_queue(struct nvmf_queue *queue);
+int nvmf_rdma_admin_restart_queue(struct nvmf_queue *queue);
+
+/* CPU data queue entry point (qid >= 1; src/cpu/transport-rdma_cpu.c). */
+int nvmf_rdma_cpu_create_queue(struct nvmf_queue *queue);
+
+/* Shared Verbs lifecycle. Callers select capsule size, depth and buffer pages. */
+int nvmf_rdma_verbs_create_queue(struct nvmf_queue *queue, size_t capsule_len,
+                                int qsize, int pages);
 int nvmf_rdma_verbs_release_queue(struct nvmf_queue *queue);
 int nvmf_rdma_verbs_restart_queue(struct nvmf_queue *queue);
 
-/* CPU specific functions (transport-rdma_cpu.c) */
+/* Shared host request/completion handling (src/common/transport-rdma_verbs.c). */
 struct nvmf_request *nvmf_rdma_alloc_request(struct nvmf_queue *queue);
 void nvmf_rdma_free_request(struct nvmf_request *req);
 int nvmf_rdma_queue_request(struct nvmf_request *req, struct iovec *iovs, int iovcnt);

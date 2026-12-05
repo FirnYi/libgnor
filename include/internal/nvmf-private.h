@@ -528,6 +528,9 @@ struct nvmf_request *nvmf_keepalive_async(struct nvmf_queue *queue,
                                           void (*cb)(unsigned short status, void *opaque),
                                           void *opaque);
 
+/* Host admin queue maintenance (qid 0 only). */
+void nvmf_admin_queue_init(struct nvmf_queue *queue);
+
 /* queue API */
 int nvmf_queue_thread_start(struct nvmf_queue *queue);
 int nvmf_queue_init(struct nvmf_queue *queue, struct nvmf_ctrl *ctrl, unsigned int qid);

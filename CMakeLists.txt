@@ -74,9 +74,12 @@ set(LIBNVMF_SOURCES
     src/cpu/io_cpu.c
     src/gpu/io_gpu.cu
     src/common/options.c
-    src/cpu/queue_cpu.c
+    src/common/queue.c
+    src/host/admin_queue.c
     src/common/slab.c
     src/common/transport-rdma.c
+    src/common/transport-rdma_verbs.c
+    src/host/transport-rdma_admin.c
     src/gpu/transport-rdma_gpu.c
     src/cpu/transport-rdma_cpu.c
     src/common/transport.c

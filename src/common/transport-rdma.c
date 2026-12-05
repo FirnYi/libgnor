@@ -1,6 +1,6 @@
 /*
  * RDMA transport - common dispatcher.
- * Routes to CPU path (Verbs) or GPU path (DOCA) based on queue->gpu_only.
+ * Routes qid 0 to host admin Verbs, and data queues to CPU Verbs or GPU DOCA.
  */
 
 #include "internal/nvme-rdma-internal.h"
@@ -74,16 +74,24 @@ int nvmf_rdma_get_pd(struct nvmf_queue *queue, void **pd)
 
 static int nvmf_rdma_create_queue(struct nvmf_queue *queue)
 {
-    if (queue->gpu_only && queue->qid != 0) {
+    if (queue->qid == 0) {
+        return nvmf_rdma_admin_create_queue(queue);
+    }
+
+    if (queue->gpu_only) {
         return nvmf_rdma_doca_create_queue(queue, &queue->priv);
     }
 
-    return nvmf_rdma_verbs_create_queue(queue);
+    return nvmf_rdma_cpu_create_queue(queue);
 }
 
 static int nvmf_rdma_release_queue(struct nvmf_queue *queue)
 {
-    if (queue->gpu_only && queue->qid != 0) {
+    if (queue->qid == 0) {
+        return nvmf_rdma_admin_release_queue(queue);
+    }
+
+    if (queue->gpu_only) {
         nvmf_rdma_doca_release_queue(queue->priv);
         queue->priv = NULL;
         return 0;
@@ -94,7 +102,11 @@ static int nvmf_rdma_release_queue(struct nvmf_queue *queue)
 
 static int nvmf_rdma_restart_queue(struct nvmf_queue *queue)
 {
-    if (queue->gpu_only && queue->qid != 0) {
+    if (queue->qid == 0) {
+        return nvmf_rdma_admin_restart_queue(queue);
+    }
+
+    if (queue->gpu_only) {
         nvmf_rdma_doca_release_queue(queue->priv);
         queue->priv = NULL;
         return nvmf_rdma_doca_create_queue(queue, &queue->priv);
