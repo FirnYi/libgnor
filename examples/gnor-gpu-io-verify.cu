@@ -396,6 +396,7 @@ static void print_hex_preview(const char *label, const uint8_t *buf, uint32_t le
 static void print_usage(void)
 {
     printf("Usage: gnor-gpu-io-verify [options]\n");
+    printf("\t--help                 Show this help and exit\n");
     printf("\t--transport=<trtype>    Transport type (default: rdma)\n");
     printf("\t--traddr=<ip>           Transport address\n");
     printf("\t--trsvcid=<port>        Transport service ID (port)\n");
@@ -431,11 +432,15 @@ int main(int argc, char *argv[])
         {"nqn", required_argument, 0, 'n'},
         {"gpu-pcie", required_argument, 0, 'g'},
         {"ib-dev", required_argument, 0, 'i'},
+        {"help", no_argument, 0, 'h'},
         {0, 0, 0, 0}
     };
 
-    while ((opt = getopt_long(argc, argv, "T:a:s:n:g:i:", long_options, &long_index)) != -1) {
+    while ((opt = getopt_long(argc, argv, "hT:a:s:n:g:i:", long_options, &long_index)) != -1) {
         switch (opt) {
+        case 'h':
+            print_usage();
+            return 0;
         case 'T':
             transport = optarg;
             break;

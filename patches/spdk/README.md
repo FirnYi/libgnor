@@ -26,7 +26,7 @@
 当前 GPU 路径调用 `doca_rdma_connect_to_addr()`，不提供 NVMe RDMA CM private data。
 补丁在 private data 缺失、长度不足，或 `hrqsize` 和 `hsqsize` 同时为零时，采用
 `recfmt=0, qid=0, hrqsize=128, hsqsize=128, cntlid=0`。实际 qid 随后由 Fabrics
-Connect 设置。CPU 路径显式发送 private data，不需要此 fallback。
+Connect 设置。主机 admin queue 路径显式发送 private data，不需要此 fallback。
 
 这是与当前客户端配套的非标准兼容行为，不是通用 NVMe-oF 合规修复。第一版保留
 fork 中的无条件 fallback，没有新增 transport 开关。fallback 还会覆盖所提供结构
@@ -154,7 +154,7 @@ sudo "$RPC" -s /var/tmp/libgnor-spdk.sock nvmf_subsystem_add_listener nqn.2026-0
 `-a` 允许任意 host，并省略 `nvmf_subsystem_add_host`；生产配置应显式授权 host。
 不要混淆 `nvmf_create_subsystem -a` 和 listener 的 `-a <IP>`。
 
-启动 target 后，按[根目录 README](../../README.md)构建 libgnor 并运行 CPU/GPU 客户端示例。
+启动 target 后，按[根目录 README](../../README.md)构建 libgnor 并运行 GPU 客户端示例。
 
 ## 维护与许可
 

@@ -399,12 +399,14 @@ int gnor_gpu_ext_buf_register_ptr(gnor_channel_t ch,
                                   gnor_gpu_ext_buf_t *buf_out);
 
 /**
- * @brief Destroy a GPU external buffer previously created by gnor_gpu_ext_buf_create().
+ * @brief Release a GPU external buffer handle created or registered by the host API.
  *
- * This deregisters the Verbs MR and frees the underlying DOCA GPU memory.
+ * This deregisters the Verbs MR. Memory allocated by gnor_gpu_ext_buf_create()
+ * is freed; memory supplied to gnor_gpu_ext_buf_register_ptr() remains owned
+ * by the caller and must be freed separately after deregistration.
  * All GPU I/O using this buffer must be complete before calling.
  *
- * @param buf Opaque handle returned by gnor_gpu_ext_buf_create().
+ * @param buf Opaque handle returned by gnor_gpu_ext_buf_create() or gnor_gpu_ext_buf_register_ptr().
  * @return 0 on success; negative errno on failure.
  */
 int gnor_gpu_ext_buf_destroy(gnor_gpu_ext_buf_t buf);

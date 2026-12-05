@@ -1,6 +1,18 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(libgnor C CXX CUDA)
+project(libgnor C CXX)
+
+option(GNOR_BUILD_CLIENT "Build the GPU client library and examples (requires CUDA and DOCA)" ON)
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+if(NOT GNOR_BUILD_CLIENT)
+    if(NOT BUILD_TESTING)
+        message(FATAL_ERROR "Enable GNOR_BUILD_CLIENT or BUILD_TESTING")
+    endif()
+    return()
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -8,6 +20,8 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
     set(CMAKE_CUDA_ARCHITECTURES "80")
 endif()
+
+enable_language(CUDA)
 
 option(LAT_DEBUG "Enable latency debug" OFF)
 option(DEBUG "Enable debug" OFF)
@@ -36,32 +50,28 @@ find_library(IBVERBS_LIBRARY ibverbs)
 find_library(MLX5_LIBRARY mlx5)
 
 # DOCA Support
-set(DOCA_DIR "/opt/mellanox/doca")
+set(DOCA_DIR "/opt/mellanox/doca" CACHE PATH "DOCA SDK installation prefix")
 find_library(DOCA_GPUNETIO_LIBRARY doca_gpunetio PATHS ${DOCA_DIR}/lib/x86_64-linux-gnu NO_DEFAULT_PATH)
 find_library(DOCA_GPUNETIO_DEVICE_LIBRARY doca_gpunetio_device PATHS ${DOCA_DIR}/lib/x86_64-linux-gnu NO_DEFAULT_PATH)
 find_library(DOCA_COMMON_LIBRARY doca_common PATHS ${DOCA_DIR}/lib/x86_64-linux-gnu NO_DEFAULT_PATH)
 find_library(DOCA_RDMA_LIBRARY doca_rdma PATHS ${DOCA_DIR}/lib/x86_64-linux-gnu NO_DEFAULT_PATH)
 
-if(NOT RDMACM_LIBRARY)
-    message(FATAL_ERROR "rdmacm library not found")
-endif()
-if(NOT IBVERBS_LIBRARY)
-    message(FATAL_ERROR "ibverbs library not found")
-endif()
-if(NOT MLX5_LIBRARY)
-    message(WARNING "mlx5 library not found, GPU Direct IO might fail")
-endif()
-if(NOT DOCA_GPUNETIO_LIBRARY)
-    message(WARNING "doca_gpunetio library not found, GPU Direct IO will be disabled")
-endif()
-if(NOT DOCA_RDMA_LIBRARY)
-    message(WARNING "doca_rdma library not found, DOCA Native will be disabled")
-endif()
-
 find_library(CUDART_LIBRARY cudart PATHS ${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES} NO_DEFAULT_PATH)
 if(NOT CUDART_LIBRARY)
     find_library(CUDART_LIBRARY cudart)
 endif()
+
+# The client only implements GPU data I/O; none of these backends is optional.
+foreach(dependency IN ITEMS RDMACM_LIBRARY IBVERBS_LIBRARY MLX5_LIBRARY
+        DOCA_GPUNETIO_LIBRARY DOCA_GPUNETIO_DEVICE_LIBRARY
+        DOCA_COMMON_LIBRARY DOCA_RDMA_LIBRARY CUDART_LIBRARY)
+    if(NOT ${dependency})
+        message(FATAL_ERROR
+            "Missing required GPU client dependency: ${dependency}. "
+            "Install the RDMA/CUDA/DOCA development libraries and set DOCA_DIR as needed. "
+            "For offline host tests only, configure with -DGNOR_BUILD_CLIENT=OFF.")
+    endif()
+endforeach()
 
 set(LIBGNOR_SOURCES
     src/common/buddy.c
@@ -223,3 +233,11 @@ add_custom_target(examples DEPENDS
     gnor-gpu-io-verify
     gnor-fio-gpu
     gnor-fio-gpu-replica)
+
+if(BUILD_TESTING)
+    foreach(example IN ITEMS gnor-gpu-io gnor-gpu-io-verify gnor-fio-gpu gnor-fio-gpu-replica)
+        add_test(NAME ${example}_help COMMAND $<TARGET_FILE:${example}> --help)
+        set_tests_properties(${example}_help PROPERTIES
+            LABELS "offline;cli" TIMEOUT 15)
+    endforeach()
+endif()

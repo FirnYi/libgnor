@@ -217,6 +217,7 @@ __global__ void user_io_kernel(
 static void print_usage(void)
 {
     printf("Usage: gnor-gpu-io [options]\n");
+    printf("\t--help                 Show this help and exit\n");
     printf("\t--transport=<trtype>    Transport type (default: rdma)\n");
     printf("\t--traddr=<ip>           Transport address\n");
     printf("\t--trsvcid=<port>        Transport service ID (port)\n");
@@ -239,6 +240,8 @@ int main(int argc, char *argv[])
     char gpu_pcie_buf[32];
     int long_index = 0, opt;
     int ret;
+    int exit_status = EXIT_FAILURE;
+    unsigned int failures = 0;
     
     /* GPU Resources */
     uint32_t *d_completions = NULL;
@@ -253,10 +256,14 @@ int main(int argc, char *argv[])
                                            {"nqn", required_argument, 0, 'n'},
                                            {"gpu-pcie", required_argument, 0, 'g'},
                                            {"ib-dev", required_argument, 0, 'i'},
+                                           {"help", no_argument, 0, 'h'},
                                            {0, 0, 0, 0}};
 
-    while ((opt = getopt_long(argc, argv, "T:a:s:n:g:i:", long_options, &long_index)) != -1) {
+    while ((opt = getopt_long(argc, argv, "hT:a:s:n:g:i:", long_options, &long_index)) != -1) {
         switch (opt) {
+        case 'h':
+            print_usage();
+            return 0;
         case 'T':
             transport = optarg;
             break;
@@ -315,6 +322,7 @@ int main(int argc, char *argv[])
     ctrl = gnor_ctrl_create(options);
     if (!ctrl) {
         fprintf(stderr, "Failed to create controller\n");
+        gnor_options_free(options);
         return 1;
     }
 
@@ -325,6 +333,7 @@ int main(int argc, char *argv[])
     if (!ch) {
         fprintf(stderr, "Failed to create GPU channel\n");
         gnor_ctrl_release(ctrl);
+        gnor_options_free(options);
         return 1;
     }
     
@@ -347,6 +356,7 @@ int main(int argc, char *argv[])
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaMemcpy(h_completions, d_completions, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     printf("Result: %s\n", *h_completions > 0 ? "PASS" : "FAIL");
+    failures += (*h_completions == 0);
 
     /* Test 2: Sync Write */
     printf("\n[Test 2] Sync Write...\n");
@@ -355,6 +365,7 @@ int main(int argc, char *argv[])
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaMemcpy(h_completions, d_completions, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     printf("Result: %s\n", *h_completions > 0 ? "PASS" : "FAIL");
+    failures += (*h_completions == 0);
 
     /* Test 3: Async Read */
     printf("\n[Test 3] Async Read (Manual Poll)...\n");
@@ -363,6 +374,7 @@ int main(int argc, char *argv[])
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaMemcpy(h_completions, d_completions, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     printf("Result: %s\n", *h_completions > 0 ? "PASS" : "FAIL");
+    failures += (*h_completions == 0);
 
     /* Test 4: Async Write */
     printf("\n[Test 4] Async Write (Manual Poll)...\n");
@@ -371,6 +383,7 @@ int main(int argc, char *argv[])
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaMemcpy(h_completions, d_completions, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     printf("Result: %s\n", *h_completions > 0 ? "PASS" : "FAIL");
+    failures += (*h_completions == 0);
 
     /* Test 5: Sync Readv (Scatter-Gather) */
     printf("\n[Test 5] Sync Readv (Scatter-Gather)...\n");
@@ -379,6 +392,7 @@ int main(int argc, char *argv[])
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaMemcpy(h_completions, d_completions, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     printf("Result: %s\n", *h_completions > 0 ? "PASS" : "FAIL");
+    failures += (*h_completions == 0);
 
     /* Test 6: Sync Writev (Scatter-Gather) */
     printf("\n[Test 6] Sync Writev (Scatter-Gather)...\n");
@@ -387,6 +401,7 @@ int main(int argc, char *argv[])
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaMemcpy(h_completions, d_completions, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     printf("Result: %s\n", *h_completions > 0 ? "PASS" : "FAIL");
+    failures += (*h_completions == 0);
 
     /* Test 7: Async Readv (Scatter-Gather) */
     printf("\n[Test 7] Async Readv (Scatter-Gather)...\n");
@@ -395,6 +410,7 @@ int main(int argc, char *argv[])
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaMemcpy(h_completions, d_completions, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     printf("Result: %s\n", *h_completions > 0 ? "PASS" : "FAIL");
+    failures += (*h_completions == 0);
 
     /* Test 8: Async Writev (Scatter-Gather) */
     printf("\n[Test 8] Async Writev (Scatter-Gather)...\n");
@@ -403,6 +419,9 @@ int main(int argc, char *argv[])
     CUDA_CHECK(cudaDeviceSynchronize());
     CUDA_CHECK(cudaMemcpy(h_completions, d_completions, sizeof(uint32_t), cudaMemcpyDeviceToHost));
     printf("Result: %s\n", *h_completions > 0 ? "PASS" : "FAIL");
+    failures += (*h_completions == 0);
+
+    exit_status = failures ? EXIT_FAILURE : EXIT_SUCCESS;
 
 cleanup:
     if (d_completions) cudaFree(d_completions);
@@ -410,6 +429,7 @@ cleanup:
     
     if (ch) gnor_channel_destroy(ch);
     if (ctrl) gnor_ctrl_release(ctrl);
+    gnor_options_free(options);
 
-    return 0;
+    return exit_status;
 }

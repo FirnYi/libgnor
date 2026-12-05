@@ -5,7 +5,6 @@
  * - Runtime-based execution (--runtime seconds)
  * - Per-second stats (IOPS, BW) via SIGALRM
  * - seqread, seqwrite, randread, randwrite patterns
- * - Same CLI as gnor-fio where applicable
  *
  * Options: --bs, --iodepth, --transport, --traddr, --trsvcid, --nqn,
  *          --nsid, --kato, --runtime,
@@ -869,8 +868,8 @@ __global__ void fio_gpu_kernel(
 
 static void print_usage(void)
 {
-    printf("Usage: gnor-fio-gpu [options]\n");
-    printf("  Connection (same as gnor-fio):\n");
+    printf("Usage: gnor-fio-gpu-replica [options]\n");
+    printf("  Connection and workload:\n");
     printf("\t--bs=<N>               Block size in bytes (default: 4096)\n");
     printf("\t--iodepth=<N>          Queue depth (default: 64)\n");
     printf("\t--transport=<trtype>   Transport type (default: rdma)\n");
