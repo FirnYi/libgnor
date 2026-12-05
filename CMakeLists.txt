@@ -169,8 +169,6 @@ set_target_properties(nvmf_static PROPERTIES
 
 add_custom_target(libnvmf DEPENDS nvmf_shared nvmf_static)
 
-add_subdirectory(application)
-
 # Examples - link nvmf_static (same as GPU examples). Using nvmf_shared causes
 # CUDA RegisterLinkedBinary to run when .so loads and can segfault; static link
 # runs init in executable context.
@@ -254,6 +252,4 @@ add_custom_target(examples DEPENDS
     nvmf-gpu-io
     nvmf-gpu-io-verify
     nvmf-fio-gpu
-    nvmf-fio-gpu-replica
-    vectoradd
-    vectoradd_cpu)
+    nvmf-fio-gpu-replica)
