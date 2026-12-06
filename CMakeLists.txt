@@ -74,23 +74,24 @@ foreach(dependency IN ITEMS RDMACM_LIBRARY IBVERBS_LIBRARY MLX5_LIBRARY
 endforeach()
 
 set(LIBGNOR_SOURCES
-    src/common/buddy.c
-    src/common/channel.c
-    src/gpu/channel_gpu.cu
-    src/gpu/mem_gpu.cu
-    src/common/ctrl.c
-    src/common/fabrics.c
-    src/gpu/io_gpu.cu
-    src/common/options.c
-    src/common/queue.c
-    src/host/admin_queue.c
-    src/common/slab.c
-    src/common/transport-rdma.c
-    src/common/transport-rdma_verbs.c
-    src/host/transport-rdma_admin.c
-    src/gpu/transport-rdma_gpu.c
-    src/common/transport.c
-    src/common/utils.c
+    src/admin/commands.c
+    src/admin/keepalive.c
+    src/admin/queue.c
+    src/core/channel.c
+    src/core/ctrl.c
+    src/core/options.c
+    src/core/queue.c
+    src/core/transport.c
+    src/gpu/channel.cu
+    src/gpu/io.cu
+    src/gpu/memory.cu
+    src/transport/rdma/admin.c
+    src/transport/rdma/dispatch.c
+    src/transport/rdma/doca.c
+    src/transport/rdma/verbs.c
+    src/util/buddy.c
+    src/util/slab.c
+    src/util/utils.c
 )
 
 set(COMMON_C_FLAGS
@@ -180,7 +181,7 @@ set_target_properties(gnor_static PROPERTIES
 add_custom_target(libgnor DEPENDS gnor_shared gnor_static)
 
 # GPU examples use static linking for CUDA device code.
-add_executable(gnor-gpu-io examples/gnor-gpu-io.cu)
+add_executable(gnor-gpu-io examples/gnor_gpu_io.cu)
 set_target_properties(gnor-gpu-io PROPERTIES LINKER_LANGUAGE CUDA)
 set_target_properties(gnor-gpu-io PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 target_include_directories(gnor-gpu-io PRIVATE ${DOCA_DIR}/include)
@@ -189,7 +190,7 @@ target_link_libraries(gnor-gpu-io gnor_static ${DOCA_GPUNETIO_LIBRARY}
     ${DOCA_COMMON_LIBRARY})
 target_compile_options(gnor-gpu-io PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
 
-add_executable(gnor-gpu-io-verify examples/gnor-gpu-io-verify.cu)
+add_executable(gnor-gpu-io-verify examples/gnor_gpu_io_verify.cu)
 set_target_properties(gnor-gpu-io-verify PROPERTIES LINKER_LANGUAGE CUDA)
 set_target_properties(gnor-gpu-io-verify PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 target_include_directories(gnor-gpu-io-verify PRIVATE ${DOCA_DIR}/include)
@@ -198,7 +199,7 @@ target_link_libraries(gnor-gpu-io-verify gnor_static ${DOCA_GPUNETIO_LIBRARY}
     ${DOCA_COMMON_LIBRARY})
 target_compile_options(gnor-gpu-io-verify PRIVATE -g -O2 -Wno-deprecated-declarations -Wno-deprecated-gpu-targets)
 
-add_executable(gnor-fio-gpu examples/gnor-fio-gpu.cu)
+add_executable(gnor-fio-gpu examples/gnor_fio_gpu.cu)
 set_target_properties(gnor-fio-gpu PROPERTIES LINKER_LANGUAGE CUDA)
 set_target_properties(gnor-fio-gpu PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 target_include_directories(gnor-fio-gpu PRIVATE ${DOCA_DIR}/include)
@@ -213,7 +214,7 @@ if(GNOR_GPU_VALIDATE_RDMA_ADDR)
     target_compile_definitions(gnor-fio-gpu PRIVATE GNOR_GPU_VALIDATE_RDMA_ADDR)
 endif()
 
-add_executable(gnor-fio-gpu-replica examples/gnor-fio-gpu-replica.cu)
+add_executable(gnor-fio-gpu-replica examples/gnor_fio_gpu_replica.cu)
 set_target_properties(gnor-fio-gpu-replica PROPERTIES LINKER_LANGUAGE CUDA)
 set_target_properties(gnor-fio-gpu-replica PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 target_include_directories(gnor-fio-gpu-replica PRIVATE ${DOCA_DIR}/include)

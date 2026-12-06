@@ -1,5 +1,9 @@
 /* Exercise the real admin transport with an in-memory Verbs QP/CQ. */
-#include "internal/nvme-rdma-internal.h"
+#include "internal/transport/rdma_verbs.h"
+#include "internal/admin/queue.h"
+#include "internal/core/options.h"
+#include "internal/core/channel.h"
+#include "internal/gpu/channel_host.h"
 
 #include <assert.h>
 #include <errno.h>

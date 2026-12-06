@@ -1,7 +1,7 @@
 #ifndef _LIBGNOR_GPU_CUH_
 #define _LIBGNOR_GPU_CUH_
 
-#include "libgnor/gnor.h"
+#include "libgnor/gnor_host.h"
 
 /* DOCA GPUNetIO Headers */
 #include <doca_gpunetio.h>
@@ -13,8 +13,8 @@ extern "C" {
 #endif
 
 /* ====================================================================
- * GPU Host API
- * Functions called from the CPU to manage GPU channels.
+ * GPU descriptors
+ * Shared by host-side resource setup and device-side I/O.
  * ==================================================================== */
 
 /**
@@ -131,7 +131,7 @@ struct gnor_gpu_ext_buf_desc {
 /**
  * @brief GPU Channel Descriptor.
  *
- * Device-side view of a GPU channel. Populated by gnor_gpu_get_context() from
+ * Device-side view of a GPU channel. Populated by gnor_gpu_get_channel_desc() from
  * the host gnor_gpu_channel. Passed to GPU kernels for I/O submission.
  * Contains DOCA buf_arr handles, data buddy allocator, optional external buffers, and
  * request/slot/poll state.
@@ -198,26 +198,6 @@ struct gnor_gpu_channel_desc {
     unsigned long long *timing_poll_loop_recv_strong_sum;
     unsigned int *timing_poll_loop_recv_strong_count;
 };
-
-/**
- * @brief Get the GPU channel descriptor for a channel.
- *
- * Populates the device-side descriptor (gpu_rdma, buf_arrs, data_buddy,
- * req/slot/poll state) from the host channel. The channel must be created
- * with gnor_channel_create_gpu(). Copy the returned descriptor to GPU
- * memory for use in kernels.
- *
- * @param ch Channel handle.
- * @param desc_out Pointer to the structure to be filled.
- * @return 0 on success, negative errno on failure.
- */
-int gnor_gpu_get_channel_desc(gnor_channel_t ch, struct gnor_gpu_channel_desc *desc_out);
-
-#ifdef __CUDACC__
-/** GPU Connect kernel: builds capsule from params, uses slot 0, same flow as IO. */
-extern __global__ void gnor_gpu_io_qp_connect_kernel(struct gnor_gpu_channel_desc *ctx,
-                                                     volatile uint32_t *flag);
-#endif
 
 #ifdef __cplusplus
 }
@@ -474,8 +454,6 @@ extern __device__ struct gnor_gpu_req *gnor_gpu_readv_async(
     void (*cb)(unsigned short status, void *opaque),
     void *opaque);
 
-
-
 /**
  * @brief Submit an asynchronous NVM Write with Scatter-Gather List from GPU.
  *
@@ -530,7 +508,6 @@ extern __device__ int gnor_gpu_channel_mem_alloc(struct gnor_gpu_channel_desc *c
 extern __device__ void gnor_gpu_channel_mem_free(struct gnor_gpu_channel_desc *ctx,
                                                  struct iovec *iovs,
                                                  uint32_t iovcnt);
-
 
 /**
  * @brief Register an external, pre-RDMA-registered GPU buffer on the device.

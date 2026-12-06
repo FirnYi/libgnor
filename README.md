@@ -27,7 +27,7 @@ CUDA 编译器不在 PATH 时可设置 `-DCMAKE_CUDA_COMPILER=/path/to/nvcc`。
 
 构建产物为 `build/libgnor/libgnor.so` 和 `build/libgnor/libgnor.a`。
 库构建目标为 `gnor_shared`、`gnor_static`，也可以用 `--target libgnor` 同时构建两者。
-应用包含 `<libgnor/gnor.h>`；CUDA 代码额外包含 `<libgnor/gnor_gpu.cuh>`。
+应用包含 `<libgnor/gnor_host.h>`；CUDA 代码额外包含 `<libgnor/gnor_gpu.cuh>`。
 直接链接库时使用 `-lgnor`，CUDA 设备代码的完整链接配置可参考示例的 CMake target。
 本次统一切换头文件、接口和库名称，不提供旧名称兼容层。
 
@@ -48,6 +48,15 @@ GPU 外部缓冲区的主机注册接口仍然保留。
 应用应停止并同步 GPU 工作，释放外部 GPU 缓冲区，再销毁并重新创建 channel/controller。
 GPU I/O 完成仍通过设备端 poll 接口处理。
 
+## 文件组织与接口边界
+
+公开入口为 `include/libgnor/gnor_host.h`（主机 API）和 `gnor_gpu.cuh`（CUDA 描述符与设备端 API）。
+源码按 `core/`、`admin/`、`transport/rdma/`、`gpu/`、`util/` 分组；
+私有头文件按模块放在 `include/internal/`，协议定义集中在其中的 `protocol/`。
+
+目录表示职责，`gpu/` 可以包含配套的主机初始化代码，DOCA 连接管理属于 `transport/rdma/`。
+后续开发遵循 [架构与文件组织约定](docs/architecture.md)，开发代理入口见 [AGENTS.md](AGENTS.md)。
+
 ## 无硬件的软件验证
 
 仅运行主机端离线回归测试时，不需要 CUDA、DOCA 或 SPDK。需要 CMake、C/C++ 编译器、
@@ -59,16 +68,18 @@ cmake -S . -B build/offline -DGNOR_BUILD_CLIENT=OFF -DBUILD_TESTING=ON
 (cd build/offline && ctest --output-on-failure)
 ```
 
-测试通过 Python 在临时目录编译真实主机代码并运行，CTest 将使用 CMake 选定的 C 编译器。
+测试通过 Python 在临时目录编译真实主机代码并运行，CTest 将使用 CMake 选定的 C/C++ 编译器。
 也可不经过 CMake，直接执行：
 
 ```sh
 python3 -m unittest discover -s tests -p test_host_queue_split.py -v
+python3 -m unittest discover -s tests -p test_headers.py -v
 ```
 
 | 测试 | 验证范围 |
 | --- | --- |
 | `host_queue_split` | admin/data 队列隔离、传输分流、keep-alive、worker 生命周期；模拟 GPU channel 创建失败、资源清理、qid 复用及恢复限制 |
+| `header_boundaries` | 普通 C/C++ 独立包含主机 API、仅使用前置声明调用描述符 getter，以及各私有 C 头文件的独立包含检查 |
 | `admin_verbs` | 使用模拟 QP/CQ 执行真实 Verbs 管理路径，核对 Connect、Identify、keep-alive 命令和完成处理，拒绝 CPU 数据队列 |
 
 SPDK 准备脚本另有 13 项离线测试，覆盖四种补丁组合、重复执行和本地修改保护。
@@ -156,3 +167,7 @@ CUDA/DOCA/驱动版本、GPU/NIC 型号、GPU 架构、SPDK 基线、补丁组�
 （例如 `nvmf_connect_data`、`NVMF_NQN_SIZE`），以及 SPDK RPC、补丁和源文件路径保留上游命名。
 迁移旧应用时需更新 include、接口调用、CMake target、编译选项和链接库，并重新编译。
 CPU 数据 I/O 调用已移除，需要改用 GPU 设备端 API；不能通过机械改前缀恢复这些接口。
+
+本次头文件调整将 `<libgnor/gnor.h>` 改为 `<libgnor/gnor_host.h>`，不保留旧头文件转发层。
+主机 API 函数名和参数不变；示例程序名、库名和现有 CMake 构建目标保持不变。
+库内部的 `gnor_gpu_io_qp_connect_kernel` 不再从公开头文件声明，应用通过 channel 创建流程完成连接。

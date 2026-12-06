@@ -1,6 +1,10 @@
 /* Run with: python3 -m unittest discover -s tests -p test_host_queue_split.py -v */
-#include "internal/nvme-rdma-internal.h"
-#include "libgnor/gnor.h"
+#include "internal/transport/rdma_verbs.h"
+#include "internal/admin/queue.h"
+#include "internal/core/options.h"
+#include "internal/core/channel.h"
+#include "internal/gpu/channel_host.h"
+#include "libgnor/gnor_host.h"
 #include <sys/eventfd.h>
 
 #include <assert.h>

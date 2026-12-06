@@ -9,6 +9,11 @@ foreach(case IN ITEMS host_queue_split admin_verbs)
     set_tests_properties(${case} PROPERTIES LABELS "offline" TIMEOUT 90)
 endforeach()
 
+add_test(NAME header_boundaries
+    COMMAND ${CMAKE_COMMAND} -E env "CC=${CMAKE_C_COMPILER}" "CXX=${CMAKE_CXX_COMPILER}"
+        ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_headers.py -v)
+set_tests_properties(header_boundaries PROPERTIES LABELS "offline" TIMEOUT 90)
+
 if(GNOR_TEST_SPDK)
     find_package(Git REQUIRED)
     file(STRINGS "${PROJECT_SOURCE_DIR}/patches/spdk/BASE" spdk_base LIMIT_COUNT 1)

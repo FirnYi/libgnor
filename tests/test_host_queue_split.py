@@ -13,22 +13,22 @@ class HostQueueSplit(unittest.TestCase):
     def test_host_queue_split(self):
         sources = [
             "tests/test_host_queue_split.c",
-            "src/common/queue.c",
-            "src/common/transport-rdma.c",
-            "src/common/utils.c",
-            "src/common/slab.c",
-            "src/host/admin_queue.c",
-            "src/host/transport-rdma_admin.c",
-            "src/common/channel.c",
-            "src/common/ctrl.c",
+            "src/core/queue.c", "src/admin/queue.c",
+            "src/transport/rdma/dispatch.c",
+            "src/util/utils.c",
+            "src/util/slab.c",
+            "src/admin/keepalive.c",
+            "src/transport/rdma/admin.c",
+            "src/core/channel.c",
+            "src/core/ctrl.c",
         ]
         self.run_c_test(sources, [], "worker tests passed")
 
     def test_admin_verbs(self):
         self.run_c_test([
-            "tests/test_admin_verbs.c", "src/common/queue.c",
-            "src/common/transport-rdma_verbs.c", "src/common/utils.c",
-            "src/common/slab.c", "src/common/buddy.c",
+            "tests/test_admin_verbs.c", "src/core/queue.c", "src/admin/queue.c",
+            "src/transport/rdma/verbs.c", "src/util/utils.c",
+            "src/util/slab.c", "src/util/buddy.c",
         ], ["-lrdmacm", "-libverbs"], "keep-alive passed")
 
     def run_c_test(self, sources, libraries, expected):
